@@ -111,7 +111,7 @@ def test_protect(tmp_path, monkeypatch):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=x", "-keyout", pem, "-out", pem + "2"], check=True, capture_output=True)
     ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     ctx.load_cert_chain(pem + "2", pem)
-    asyncio.run(asyncio.wait_for(flow(main, Config(str(tmp_path / "config.json")), ctx, tmp_path), 100))
+    asyncio.run(asyncio.wait_for(flow(main, Config(str(tmp_path / "config.json")), ctx, tmp_path), 150))
 
 
 async def flow(main, cfg, ctx, tmp):
@@ -256,6 +256,18 @@ async def flow(main, cfg, ctx, tmp):
             await call("PUT", f"cameras/{cid}", {"wake_on_view": True})
             await con.send("ChangeTalkbackSettings", {"bindPort": 7004})
             await until(lambda: state("live"), 10, "wake for the viewer")
+
+            # the user pushes Update in Protect: the app keeps the version, also after a restart of the connection
+            await con.send("UpdateFirmwareRequest", {"uri": f"https://{NVR}:7444/internal/update/CV25Z/uvc/firmware/5.4.7/AABBCCDDEEFF"}, False)
+
+            async def version():
+                return con.headers["camera-firmware"] == "5.4.7" or None
+            await until(version, 20, "new firmware version")
+            assert json.load(open(tmp / "unifi" / "firmware.json")) == {"CV25Z": "5.4.7"}
+            dev = runner.app["m"].devs[cid][0]
+            con.headers = {"camera-firmware": ""}
+            dev.again()
+            await until(version, 20, "the version after a restart")
 
             # adopt again: the old identity is gone
             await call("POST", f"cameras/{cid}/readopt")

@@ -31,3 +31,6 @@ code{font-size:.95em;overflow-wrap:anywhere;user-select:all}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:8px;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.who{display:flex;gap:12px;align-items:center}.who>div{flex:1;min-width:0}.face{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}
+.people input{width:100%;max-width:100%;box-sizing:border-box;margin:4px 0}

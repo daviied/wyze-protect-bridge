@@ -9,10 +9,11 @@ from . import lan, models
 from .blink import Blink, BlinkError
 from .camera import TOLD, Camera
 from .detect import Worker
+from .faces import Faces
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
 from .onvif import Device, Discovery, direction
-from .unifi_ai import UnifiCam
+from .unifi_ai import Firmware, UnifiCam
 from .video import jpeg
 from .wyze import Wyze, WyzeError
 from .wyze import hash_password as wyze_hash
@@ -35,6 +36,9 @@ class Manager:
         self.wyze = Wyze(cfg["wyze"])
         self.blink = Blink(cfg["blink"], cfg.save)
         self.blink_new = None                  # a login that waits for its code
+        data = os.path.dirname(os.path.abspath(cfg.path))
+        self.firmware = Firmware(os.path.join(data, "unifi", "firmware.json"))
+        self.faces = Faces(os.path.join(data, "faces", "people.json"), lambda: list(self.cams.values()), cfg["faces"])
         self.lock = asyncio.Lock()
         self.pub = secrets.token_hex(16)
         self.mtx = self.ai = None
@@ -119,7 +123,7 @@ class Manager:
                 if not SHARED:
                     await asyncio.to_thread(lan.up, c, GATEWAY)
                 dev, bind = UnifiCam(cam, c["ip"], self.cfg["nvr"], self.ai_folder(c["id"]), f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
-                                     f"http://127.0.0.1:{PORT}/internal/{self.key}"), c["ip"]
+                                     f"http://127.0.0.1:{PORT}/internal/{self.key}", self.firmware, self.new_firmware), c["ip"]
                 self.ai = self.ai or Worker(lambda: [(d.cam, d.sink) for d, _, _ in list(self.devs.values())
                                                      if isinstance(d, UnifiCam) and d.state == "connected"])
             elif SHARED:
@@ -140,6 +144,11 @@ class Manager:
         except (RuntimeError, OSError) as e:
             self.net_error[c["id"]] = str(e)
             log.warning("%s: network: %s", c["name"], e)
+
+    def new_firmware(self, first):
+        for dev, _, _ in list(self.devs.values()):
+            if isinstance(dev, UnifiCam) and dev is not first and dev.platform == first.platform and dev.version != first.version:
+                dev.again()
 
     async def _net_down(self, cid):
         dev = self.devs.pop(cid, None)
@@ -255,6 +264,7 @@ class Manager:
             c.wyze, c.retry_at = self.wyze, 0
 
     async def close(self):
+        self.faces.close()
         if self.ai:
             self.ai.close()
         for cid in list(self.cams):
@@ -360,6 +370,7 @@ async def state(req):
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
         "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"]},
+        "faces": cfg["faces"],
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
 
@@ -418,6 +429,58 @@ async def blink_code(req):
         raise ValueError("Log in to Blink first")
     await m.blink_new.code(str(d["code"]).strip())
     await m.set_blink(m.blink_new)
+    return web.json_response({"ok": True})
+
+
+@routes.get("/api/faces")
+async def faces(req):
+    return web.json_response(req.app["m"].faces.state())
+
+
+@routes.put("/api/faces")
+async def faces_on(req):
+    cfg, f = req.app["cfg"], req.app["m"].faces
+    cfg["faces"] = f.on = bool((await req.json())["on"])
+    cfg.save()
+    if not f.on:
+        f.seen = []
+    return web.json_response({"ok": True})
+
+
+@routes.get("/api/faces/img/{id}")
+async def face_image(req):
+    body = req.app["m"].faces.image(req.match_info["id"])
+    if not body:
+        raise web.HTTPNotFound()
+    return web.Response(body=body, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@routes.post("/api/faces/photo")
+async def face_photo(req):
+    data = b""
+    async for part in req.content.iter_chunked(65536):
+        data += part
+        if len(data) > 6_000_000:
+            raise ValueError("The picture is too large")
+    await asyncio.to_thread(req.app["m"].faces.photo, req.query.get("name", ""), data)
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/faces/seen/{id}")
+async def face_name(req):
+    req.app["m"].faces.name(req.match_info["id"], (await req.json())["name"])
+    return web.json_response({"ok": True})
+
+
+@routes.delete("/api/faces/people/{id}")
+async def face_forget(req):
+    req.app["m"].faces.forget(req.match_info["id"])
+    return web.json_response({"ok": True})
+
+
+@routes.delete("/api/faces")
+async def faces_forget(req):
+    req.app["m"].faces.forget()
     return web.json_response({"ok": True})
 
 

@@ -1,5 +1,5 @@
 """Runs app.protect_cam for one camera and follows its state."""
-import asyncio, logging, os, re, shutil, socket, sys, time
+import asyncio, json, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
 
@@ -14,16 +14,42 @@ STATES = (("Waiting for Protect", "adopt"), ("rejected the adoption token", "rej
           ("was closed", "connecting"), ("Processing [", "connected"))
 
 
+class Firmware:
+    """The firmware version that Protect wants, for each type of camera.
+
+    Protect shows "update available" if a camera has an older version than the list of Protect. When the user pushes
+    Update, Protect sends the version. Use it from then on. A guess is not possible: a version that is too new
+    makes Protect disconnect the camera again and again.
+    """
+
+    def __init__(self, path):
+        self.path, self.known = path, {}
+        try:
+            with open(path) as f:
+                self.known = {str(k): str(v) for k, v in json.load(f).items() if re.fullmatch(r"\d+\.\d+\.\d+", str(v))}
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def learn(self, platform, version):
+        self.known[platform] = version
+        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+        with open(self.path, "w") as f:
+            json.dump(self.known, f)
+
+
 class UnifiCam:
     port = 443
 
-    def __init__(self, cam, host, nvr, folder, rtsp, internal):
+    def __init__(self, cam, host, nvr, folder, rtsp, internal, firmware=None, learned=None):
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
+        self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
+        self.platform = (AI_PTZ if cam.has_ptz else G5_PRO)[2]
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
     def command(self):
         c, ptz = self.cam.c, self.cam.has_ptz
         model, sysid, platform, fw, build = AI_PTZ if ptz else G5_PRO
+        self.version = fw = self.firmware.known.get(platform, fw)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.sink = s.getsockname()[1]
@@ -55,6 +81,12 @@ class UnifiCam:
                     self.cam.protect_since = 0
                 elif old != "connected":
                     self.cam.protect_since = time.time()
+                new = re.search(r"Pretending to upgrade firmware \S+ -> (\d+\.\d+\.\d+)$", line)
+                if new and new[1] != self.version:
+                    log.info("%s: Protect wants firmware %s. All cameras of this type use it now", self.cam.c["name"], new[1])
+                    self.version = new[1]
+                    self.firmware.learn(self.platform, new[1])
+                    self.learned(self)
                 fn = re.search(r"Processing \[(\w+)\]", line)
                 if fn and fn[1] != "ubnt_avclient_time":
                     log.info("%s: message from Protect: %s", self.cam.c["name"], fn[1])
@@ -66,6 +98,11 @@ class UnifiCam:
                 self.state = "stopped"
             delay = 3 if asyncio.get_running_loop().time() - begin > 60 else min(delay * 2, 60)
             await asyncio.sleep(delay)
+
+    def again(self):
+        """Connect again, for example with a new firmware version."""
+        if self.proc and self.proc.returncode is None:
+            self.proc.terminate()
 
     async def stop(self):
         if self.task:

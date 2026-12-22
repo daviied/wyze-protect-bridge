@@ -39,11 +39,11 @@ function render() {
   $('#nav').replaceChildren(); main.replaceChildren();
   if (!S) return main.append(el('p.err', {}, 'The server did not answer.'), btn('Try again', () => go('cams')));
   if (S.setup || S.login) return gate();
-  for (const [v, t] of [['cams', 'Cameras'], ['set', 'Settings']]) {
+  for (const [v, t] of [['cams', 'Cameras'], ['faces', 'Faces'], ['set', 'Settings']]) {
     const b = btn(t, () => go(v)); if (view === v || (v === 'cams' && view === 'cam')) b.setAttribute('aria-current', 'page');
     $('#nav').append(b);
   }
-  ({cams, cam, set: settings})[view]();
+  ({cams, cam, faces, set: settings})[view]();
 }
 function gate() {
   const first = S.setup;
@@ -210,6 +210,7 @@ function cam() {
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
         pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
+      S.faces ? check('Tell me who is there (faces)', e.faces, set('faces')) : '',
       check('Sound', e.sound, set('sound')), el('p.muted', {}, 'Also records sound. In some places, the law requires that people agree to this.'),
       c.kind !== 'blink' ? '' : check('Hide the Blink logo (blurs that corner)', e.hide_logo, set('hide_logo')),
       el('p.muted', {}, 'If you change the Protect resolution or frame rate, remove the camera from Protect and adopt it again.'),
@@ -219,6 +220,39 @@ function cam() {
   }
 }
 
+/* Make the picture smaller here, so the upload is fast. This also turns phone pictures the correct way up. */
+async function shrink(file) {
+  const b = await createImageBitmap(file).catch(() => { throw Error('This file is not a picture'); }), k = Math.min(1, 1600 / Math.max(b.width, b.height));
+  const c = document.createElement('canvas'); c.width = b.width * k; c.height = b.height * k;
+  c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, 'image/jpeg', .9));
+}
+async function faces() {
+  let d; try { d = await api('faces'); } catch (e) { return main.append(el('p.err', {}, e.message)); }
+  if (view !== 'faces') return;
+  const again = () => go('faces'), pic = (i, name) => el('img.face', {src: '/api/faces/img/' + i, alt: name, loading: 'lazy'});
+  const when = t => new Date(t * 1000).toLocaleString([], {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+  main.append(el('div.card', {}, el('h2', {}, 'Face identification'), check('On', d.on, ev => act(null, async () => { await api('faces', 'PUT', {on: ev.target.checked}); await again(); })),
+    el('p.muted', {}, 'Shows here who came near a camera. All work is done on this server. Protect does not get the names. The app saves only the people that you name. Other faces go away when you turn this off or when the app starts again.'),
+    el('p.muted', {}, 'In some places, the law requires that people agree to face identification.'), d.error && el('p.err', {}, d.error)));
+  if (!d.on && !d.people.length) return;
+  const g = el('div.grid', {style: 'margin-top:16px'}), name = el('input', {placeholder: 'Name', maxLength: 40, 'aria-label': 'Name of the person'});
+  const file = el('input', {type: 'file', accept: 'image/*', 'aria-label': 'Picture of the person'}), names = el('datalist', {id: 'names'}, d.people.map(p => el('option', {value: p.name})));
+  g.append(el('div.card.people', {}, el('h2', {}, 'People'), names,
+    d.people.map(p => el('div.win.who', {}, pic(p.id, p.name), el('div', {}, p.name, el('p.muted', {}, p.photos === 1 ? '1 picture' : p.photos + ' pictures')),
+      btn('Delete', async () => { if (confirm(`Delete ${p.name}?`)) { await api('faces/people/' + p.id, 'DELETE'); await again(); } }, 'del'))),
+    el('div.win', {}, el('p', {}, 'Add a person, or one more picture of a person'), name, file, el('div.row', {}, btn('Add', async () => {
+      if (!file.files[0]) throw Error('Select a picture');
+      const r = await fetch('/api/faces/photo?name=' + encodeURIComponent(name.value), {method: 'POST', headers: {'X-Requested-With': 'bridge'}, body: await shrink(file.files[0])});
+      if (!r.ok) throw Error((await r.json()).error); await again(); }, 'pri'))),
+    d.people.length ? el('div.row', {}, btn('Delete all face data', async () => { if (confirm('Delete all people and faces?')) { await api('faces', 'DELETE'); await again(); } }, 'del')) : ''));
+  if (d.on) g.append(el('div.card.people', {}, el('h2', {}, 'Who came by'), d.seen.length ? '' : el('p.muted', {}, 'No faces yet.'),
+    d.seen.map(s => { const n = el('input', {placeholder: 'Who is this?', maxLength: 40, 'aria-label': 'Name for this face'}); n.setAttribute('list', 'names');
+      return el('div.win.who', {}, pic(s.id, s.name || 'Unknown'), el('div', {}, s.name || 'Unknown', el('p.muted', {}, `${s.camera} · ${when(s.time)}`),
+        s.name ? '' : el('div.row', {}, n, btn('Save', async () => { await api('faces/seen/' + s.id, 'POST', {name: n.value}); await again(); })))); }),
+    el('div.row', {}, btn('Refresh', again))));
+  main.append(g);
+}
 function settings() {
   const a = S.account, s = S.settings, g = el('div.grid');
   const send = (path, make, ok) => async ev => { ev.preventDefault(); const F = ev.target;

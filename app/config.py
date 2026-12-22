@@ -16,13 +16,14 @@ DEFAULTS = {
     "blink": {"email": "", "login": {}},
     "timezone": os.environ.get("TZ") or "UTC",
     "nvr": "",                                        # address of the Protect console, for UniFi AI
+    "faces": False,                                   # face identification
     "latitude": None,
     "longitude": None,
     "onvif": {"user": "protect", "password": ""},
     "cameras": [],
 }
 CAMERA = {
-    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "sound": False, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
+    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "protocol": "onvif", "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
@@ -65,7 +66,7 @@ def clean_camera(old, new):
     """Return `old` updated with the user-editable, validated fields of `new`."""
     import ipaddress
     c = {**CAMERA, **old}
-    for k in ("enabled", "wake_on_view", "hide_logo", "sound"):
+    for k in ("enabled", "wake_on_view", "hide_logo", "sound", "faces"):
         if k in new:
             c[k] = bool(new[k])
     if "name" in new:

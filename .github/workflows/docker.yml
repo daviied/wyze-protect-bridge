@@ -24,9 +24,13 @@ jobs:
           curl -fsSLo yolox_tiny.onnx https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
           echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  yolox_tiny.onnx" | sha256sum -c
           curl -fsSLo dog.jpg https://raw.githubusercontent.com/Megvii-BaseDetection/YOLOX/0.3.0/assets/dog.jpg
+          Z=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models; F=https://raw.githubusercontent.com/ageitgey/face_recognition/master/tests/test_images; mkdir faces
+          curl -fsSLo faces/yunet.onnx $Z/face_detection_yunet/face_detection_yunet_2023mar.onnx
+          curl -fsSLo faces/sface.onnx $Z/face_recognition_sface/face_recognition_sface_2021dec.onnx
+          for n in obama obama2 biden; do curl -fsSLo faces/$n.jpg $F/$n.jpg; done
           docker create --name mtx bluenviron/mediamtx:1.15.0 && docker cp mtx:/mediamtx ./mediamtx-bin
           ./go2rtc/build.sh $PWD/go2rtc-bin
-      - run: MEDIAMTX=$PWD/mediamtx-bin GO2RTC=$PWD/go2rtc-bin AI_MODEL=$PWD/yolox_tiny.onnx AI_PHOTO=$PWD/dog.jpg timeout 300 python -m pytest -q
+      - run: MEDIAMTX=$PWD/mediamtx-bin GO2RTC=$PWD/go2rtc-bin AI_MODEL=$PWD/yolox_tiny.onnx AI_PHOTO=$PWD/dog.jpg FACE_MODELS=$PWD/faces FACE_PHOTOS=$PWD/faces timeout 420 python -m pytest -q
   image:
     needs: test
     if: github.event_name != 'pull_request'

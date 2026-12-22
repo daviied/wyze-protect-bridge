@@ -97,7 +97,9 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 - **Zones:** draw motion zones and smart detection zones in Protect. The app uses both. A person, vehicle or animal is in a zone if
   the bottom center of its box is in the zone. Motion outside all motion zones is ignored, except motion that comes from the Wyze or
   Blink cloud: it has no place, so it counts for all zones. A sensitivity from Protect replaces the one in the app.
-- Packages, faces and license plates are not possible.
+- Packages and license plates are not possible. Faces work in this app only, see below.
+- **"Update available" in Protect:** push Update in Protect one time. The app saves the version that Protect asks for, and uses it for all
+  cameras of this type. No real update occurs. The message comes back when Ubiquiti releases a newer version: push Update again.
 - The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
 - **Who finds them:** *This server, only during motion* uses much less CPU for a camera that is always live. *Wyze AI* uses the results
   that Wyze gives with its motion events, with no AI load on the server. Turn on AI detection in the Wyze app; some cameras need a Wyze plan.
@@ -109,6 +111,16 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 - Protect must be able to connect to the camera address on TCP 443 and UDP 10001. `NET_MODE=shared` does not work with this.
 - This is not an official function. A Protect update can stop it. Ubiquiti does not support it.
 - If the camera does not connect again, remove it from Protect, push **Adopt again**, and adopt it.
+
+## Face identification
+
+Off at first. Turn it on in **Faces**. Add people with a picture, or give a name to a face that the app saw. The page shows who came near which
+camera. You can turn it off for one camera in the camera settings.
+
+- Protect does not get the names: there is no known way to send them.
+- All work is done on the server. Saved in `/data/faces`: the people that you named. Unknown faces and visits are only in memory.
+- The app looks for faces only while there is motion. The face must be about 45 pixels wide in a 1080p picture, so the person must be near.
+- It can make errors. Do not use it for a lock or an alarm. In some places, the law requires that people agree to face identification.
 
 ## Picture settings
 

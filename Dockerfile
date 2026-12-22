@@ -32,6 +32,11 @@ ADD --chmod=644 --checksum=sha256:427cc366d34e27ff7a03e2899b5e3671425c262ea2291f
     https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx /opt/models/yolox_tiny.onnx
 ADD --chmod=644 --checksum=sha256:c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d \
     https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx /opt/models/yolox_nano.onnx
+# Face identification: YuNet (MIT) and SFace (Apache-2.0)
+ADD --chmod=644 --checksum=sha256:8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 \
+    https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx /opt/models/yunet.onnx
+ADD --chmod=644 --checksum=sha256:0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 \
+    https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx /opt/models/sface.onnx
 COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
 COPY --from=go2rtc /go2rtc /usr/local/bin/go2rtc
 COPY --from=agora /opt/agora /opt/agora
@@ -41,7 +46,7 @@ RUN go2rtc --version
 RUN LD_LIBRARY_PATH=$AGORA_LIBS python -c "from agora.rtc.agora_service import AgoraService; from agora.rtc.rtc_connection import RTCConnection"
 COPY app app
 COPY public public
-RUN python -c "import app.protect_cam; from app.detect import Model, MODEL; Model(); Model(MODEL.replace('tiny', 'nano'))"
+RUN python -c "import app.protect_cam; from app.detect import Model, MODEL; Model(); Model(MODEL.replace('tiny', 'nano')); from app.faces import Models; Models()"
 VOLUME /data
 EXPOSE 8080 8554
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"
