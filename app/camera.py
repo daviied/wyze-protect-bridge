@@ -196,6 +196,31 @@ class Camera:
         return self.virtual or models.PTZ.get(self.c["model"]) in models.paths(self.c["model"], self.c["path"])
 
     @property
+    def digital(self):
+        """Digital zoom. "auto" = only if the camera has pan/tilt, because then Protect already shows the controls."""
+        return self.c["zoom"] == "on" or self.c["zoom"] == "auto" and self.has_ptz
+
+    @property
+    def controls(self):
+        """Protect shows the pan/tilt/zoom controls."""
+        return self.has_ptz or self.digital
+
+    def move(self, to, x, y, z):
+        """Pan and tilt with the motor, if there is one. If not, move in the zoomed picture."""
+        if self.has_ptz and to != self.turning:               # Protect repeats the command while the user holds the control
+            self.turning = to
+            self.ptz(*(("move-position", {"direction": to, "step": 1000}) if to else ("stop-move-position", {})))
+        if self.digital:
+            if any((x, y, z)):
+                self.wake()
+            self.out.zoom.move(*((0, 0) if self.has_ptz else (x, y)), z)
+
+    def go_home(self):
+        self.out.zoom.home()
+        if self.spots:
+            self.go_to(0)
+
+    @property
     def ready(self):
         return self.virtual or (self.blink if self.c["kind"] == "blink" else self.wyze).ready
 
@@ -406,7 +431,9 @@ class Camera:
             await self.loop.run_in_executor(None, self.out.close)
             self.open_output()
         else:
-            self.out.motion.sens = c["sensitivity"]
+            self.out.motion.sens, self.out.zoom.back = c["sensitivity"], c["zoom_back"]
+            if not self.digital:
+                self.out.zoom.home()
             if any(old[k] != c[k] for k in ("image", "osd", "mic", "privacy", "name")):
                 self.out.motion.mute = time.time() + 2      # the change is not motion
                 self.out.extras(c)
@@ -430,6 +457,6 @@ class Camera:
         state = "live" if self.out.live else "sleep" if self.reason == "sleep" else "waking"
         return {"state": state, "reason": self.reason, "motion": self.flag, "error": self.error,
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
-                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "battery": self.battery, "lit": bool(self.light_off),
+                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else ""}

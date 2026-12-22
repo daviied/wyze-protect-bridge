@@ -7,6 +7,7 @@ import io, json, logging, os, struct, subprocess, sys, threading, time
 import numpy as np
 
 from .look import Look
+from .zoom import Zoom
 from .osd import Overlay, Privacy
 
 log = logging.getLogger("video")
@@ -209,6 +210,8 @@ class Output:
         self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
         self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
+        self.full = None                          # the picture before the digital zoom, for motion and AI
+        self.zoom = Zoom(self.w, self.h)
         # Protect believes that each UniFi camera has a microphone. Its browser player waits for sound, and freezes if there is none.
         self.track, self.sound = cam["sound"] or cam["protocol"] == "unifi", Sound()
         self.zones = None                         # motion zones from Protect
@@ -223,6 +226,7 @@ class Output:
         # Change both at the same time. If not, a flip can show a hidden part for one picture.
         self.view = look, Privacy([look.box(z) for z in cam["privacy"]], self.w, self.h)
         self.overlay = Overlay(cam["osd"], cam["name"], self.w, self.h)
+        self.zoom.back = cam["zoom_back"]
         self.sound.level = cam["mic"]["level"] if cam["mic"]["on"] else 0
 
     @property
@@ -234,7 +238,8 @@ class Output:
         self.source = session
         self.sound.clear()
         if session is None:
-            self.slot = None
+            self.slot = self.full = None
+            self.zoom.home()
         else:
             self.motion = Motion(sensitivity)
 
@@ -248,7 +253,7 @@ class Output:
             self.got = [t for t in self.got if now - t < 5] + [now]
             if len(self.got) > 1 and int(now) != int(self.got[-2]):
                 self.stats = f"{self.w}x{self.h}   {(len(self.got) - 1) / (now - self.got[0]):.0f} fps   {self.rate / 1000:.1f} Mbit/s"
-        self.slot, self.t = data, time.time()
+        self.slot, self.full, self.t = self.zoom(data), data, time.time()
         if zones := self.motion.check(data, self.w, self.h, zones=self.zones):
             self.on_motion(zones)
 
@@ -317,9 +322,10 @@ class Output:
         self.thread.join(5)
 
 
-def jpeg(output, width=640):
+def jpeg(output, width=640, full=False):
+    """full: without the digital zoom and the text."""
     from PIL import Image
-    w, h, f = output.w, output.h, output.current()
+    w, h, f = output.w, output.h, output.full if full and output.full is not None and output.live else output.current()
     a = np.frombuffer(f, np.uint8)
     y = a[:w * h].reshape(h, w)
     u = a[w * h:w * h * 5 // 4].reshape(h // 2, w // 2)

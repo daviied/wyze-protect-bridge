@@ -56,7 +56,7 @@ class BridgeCam(RTSPCam):
                 zones = [z for z, v in (self.smart_detect_zones or {}).items() if v["object_types"] is None or b["type"] in v["object_types"]] or None
             allowed = self.smart_detect_enabled is None or b["type"] in self.smart_detect_enabled
             if allowed and zones != []:
-                keep.append({**b, "zones": zones} if zones else b)
+                keep.append({**b, "coord": b.get("shown", b["coord"]), **({"zones": zones} if zones else {})})
         await super()._on_ai_boxes(keep, **kw)
 
     async def _tell(self, url, body):
@@ -69,7 +69,7 @@ class BridgeCam(RTSPCam):
             self.logger.warning("The app did not answer: %s", type(e).__name__)
 
     async def continuous_move(self, x, y, z):
-        await self._tell(self.args.control_url, {"x": x, "y": y})
+        await self._tell(self.args.control_url, {"x": x or 0, "y": y or 0, "z": z or 0})
 
     image = None
 
@@ -132,7 +132,7 @@ class BridgeCam(RTSPCam):
         n = payload.get("index", item.get("index"))
         if payload.get("function") == "Home" or (str(payload.get("action", "")).lower() == "go" and isinstance(n, int)):
             home = payload.get("function") == "Home" or n < 0                      # -1 = Home in Protect
-            await self._tell(self.args.control_url, {"spot": 0 if home else n})
+            await self._tell(self.args.control_url, {"spot": 0 if home else n, "home": home})
 
     talk = None
 

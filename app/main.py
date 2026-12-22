@@ -110,7 +110,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", cam.can_talk, cam.has_light, c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.has_ptz, c["unifi_model"])
+            return ("unifi", cam.can_talk, cam.has_light, c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):
@@ -386,7 +386,7 @@ async def state(req):
     for c in cfg["cameras"]:
         dev = m.devs.get(c["id"])
         cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "",
-                     "unifi_auto": unifi_name(closest(c["kind"], c["model"], m.cams[c["id"]].has_ptz)) if c["id"] in m.cams else "",
+                     "unifi_auto": unifi_name(closest(c["kind"], c["model"], m.cams[c["id"]].controls)) if c["id"] in m.cams else "",
                      "unifi_now": unifi_name(getattr(dev[0], "sysid", "")) if dev else "",
                      "unifi": getattr(dev[0], "state", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
@@ -699,12 +699,10 @@ async def child_frame(req):
 async def child_ptz(req):
     cam, d = child(req), await req.json()
     if "spot" in d:
-        cam.go_to(int(d["spot"]))
+        cam.go_home() if d.get("home") else cam.go_to(int(d["spot"]))
         return web.json_response({"ok": True})
-    to = direction(float(d["x"]), float(d["y"]))
-    if to != cam.turning:                                     # Protect repeats the command while the user holds the control
-        cam.turning = to
-        cam.ptz(*(("move-position", {"direction": to, "step": 1000}) if to else ("stop-move-position", {})))
+    x, y, z = (float(d[k]) / 1000 for k in "xyz")             # Protect: -1000 to 1000
+    cam.move(direction(x, y), x, y, z)
     return web.json_response({"ok": True})
 
 
@@ -740,21 +738,26 @@ async def child_restart(req):
     return web.json_response({"ok": True})
 
 
+MOVES = {"stop": (0, 0, 0), "full": (), "left": (-.7, 0, 0), "right": (.7, 0, 0), "up": (0, .7, 0), "down": (0, -.7, 0), "in": (0, 0, .7), "out": (0, 0, -.7)}
+
+
 @routes.post("/api/cameras/{id}/ptz")
 async def ptz(req):
     d, cam = await req.json(), running(req)
-    if d["direction"] == "stop":
-        cam.ptz("stop-move-position", {})
-    elif d["direction"] in ("up", "down", "left", "right"):
-        cam.ptz("move-position", {"direction": d["direction"], "step": 1000})
-    else:
+    to = d["direction"]
+    if to not in MOVES:
         raise ValueError("Bad direction")
+    if to == "full":
+        cam.out.zoom.home()
+    else:
+        cam.turning = ""                                      # send it also if it is the same as the last one
+        cam.move(to if to in ("up", "down", "left", "right") else None, *MOVES[to])
     return web.json_response({"ok": True})
 
 
 @routes.get("/api/cameras/{id}/frame.jpg")
 async def frame(req):
-    body = await asyncio.to_thread(jpeg, running(req).out, 960)
+    body = await asyncio.to_thread(jpeg, running(req).out, 960, "full" in req.query)
     return web.Response(body=body, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 

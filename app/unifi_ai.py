@@ -42,14 +42,14 @@ class UnifiCam:
     def __init__(self, cam, host, nvr, folder, rtsp, internal, firmware=None, learned=None):
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
         self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
-        self.sysid = choose(cam.c, cam.has_ptz, self.folder)
+        self.sysid = choose(cam.c, cam.controls, self.folder)
         self.model, self.platform, _ = details(self.sysid)
         self.talk, self.talk_port = None, 0
         self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
     def command(self):
-        c, ptz = self.cam.c, self.cam.has_ptz
+        c, ptz = self.cam.c, self.cam.controls
         sysid, (model, platform, fw) = self.sysid, details(self.sysid)
         self.version = fw = self.firmware.known.get(platform, fw)
         with socket.socket() as s:

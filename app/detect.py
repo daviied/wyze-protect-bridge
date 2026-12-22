@@ -184,7 +184,7 @@ class Worker:
         if on != st[3] or on and now - st[2] > 1:
             post(port, "/motion", {"zones": on})
             st[2], st[3] = now, on
-        out, frame, t = cam.out, cam.out.slot, cam.out.t
+        out, frame, t = cam.out, cam.out.full, cam.out.t
         if cam.c["ai_source"] == "wyze":
             return self._told(cam, port, st, now)
         if cam.c["ai_source"] == "motion" and not cam.flag:
@@ -206,7 +206,8 @@ class Worker:
         boxes = st[0].update(boxes, now)
         if boxes:
             cam.found = (now, boxes[0]["type"])
-        post(port, "/detections", {"frameWallMs": int(t * 1000), "boxes": boxes})
+        # The zones need the place in the full picture. Protect draws the box on the zoomed picture.
+        post(port, "/detections", {"frameWallMs": int(t * 1000), "boxes": [{**b, "shown": out.zoom.box(b["coord"])} for b in boxes]})
 
     def _told(self, cam, port, st, now):
         """The AI of Wyze gives no position, so the box is the full picture. No model runs here."""

@@ -80,7 +80,7 @@ async def flow(main, cfg):
             assert not (await call("GET", "faces"))["on"]                         # off at first
             await call("POST", "faces/photo?name=A%20B", data=open(f"{P}/obama.jpg", "rb").read())
             f = runner.app["m"].faces
-            out = N(slot=frame("obama2"), t=0, w=1280, h=720, live=True)
+            out = N(full=frame("obama2"), t=0, w=1280, h=720, live=True)
             cam = N(out=out, flag=False, found=(0, ""), c={"id": "x", "name": "Door", "faces": True})
             f.cams = lambda: [cam]
 

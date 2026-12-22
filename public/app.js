@@ -133,12 +133,15 @@ function cam() {
     x.onkeydown = ev => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.repeat) { ev.preventDefault(); down = true; send(d); } };
     x.onkeyup = x.onblur = stop; return x;
   };
+  const level = s => `${(s?.zoom || 1).toFixed(1)}×`, full = btn(level(c.status), () => api(`cameras/${c.id}/ptz`, 'POST', {direction: 'full'}), '', 'Full picture');
+  full.title = 'Back to the full picture';
   const spots = el('div.row'), show = s => spots.replaceChildren(...(s?.spots || []).map((t, n) => btn(t, () => api(`cameras/${c.id}/position`, 'POST', {n}), '', 'The camera moves')));
   show(c.status);
   main.append(btn('← Cameras', () => go('cams')), el('div.grid', {style: 'margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start'},
     el('div.card.cam', {}, img, el('h2', {}, c.name), b, i,
-      c.status && c.status.ptz && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
+      c.status && (c.status.ptz || c.status.zoom) && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
         el('i'), P('down', '▼', 'Tilt down'), el('i')),
+      c.status && c.status.zoom ? el('div.ptz', {}, P('out', '−', 'Zoom out'), full, P('in', '+', 'Zoom in')) : '',
       spots,
       c.status && el('div.row', {}, btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), 'pri', 'Waking the camera'),
         btn('Sleep', () => api(`cameras/${c.id}/sleep`, 'POST'), '', 'Back to the set mode'),
@@ -151,6 +154,7 @@ function cam() {
     n.onload = () => { img.src = n.src; busy = false; }; n.onerror = () => busy = false; n.src = shot(c).src; });
   every(2500, async () => { await load(); const n = S && S.cameras && S.cameras.find(x => x.id === camId); if (!n || view !== 'cam') return;
     b.replaceChildren(...badges(n).filter(Boolean)); i.replaceChildren(...info(n).filter(Boolean));
+    full.textContent = level(n.status);
     if ((n.status?.spots || []).length !== spots.children.length) show(n.status); });
 
   function real() {
@@ -168,7 +172,7 @@ function cam() {
   /* Zones are saved for the picture before the flips, so they stay on the same place if the user flips the picture. */
   function privacy() {
     const turn = ([x, y, w, h]) => [e.image.mirror ? 1000 - x - w : x, e.image.flip ? 1000 - y - h : y, w, h], pc = v => v / 10 + '%';
-    const pad = el('div.pad', {}, el('img.shot', {src: `/api/cameras/${c.id}/frame.jpg?${Date.now()}`, alt: 'Camera picture', draggable: false})), list = el('div.row');
+    const pad = el('div.pad', {}, el('img.shot', {src: `/api/cameras/${c.id}/frame.jpg?full&${Date.now()}`, alt: 'Camera picture', draggable: false})), list = el('div.row');
     const box = z => { const [x, y, w, h] = turn(z), d = el('div.zone'); Object.assign(d.style, {left: pc(x), top: pc(y), width: pc(w), height: pc(h)}); return d; };
     const draw = () => { pad.querySelectorAll('.zone').forEach(x => x.remove()); pad.append(...e.privacy.map(box));
       list.replaceChildren(...e.privacy.map((z, i) => el('button.del', {type: 'button', onclick: () => { e.privacy.splice(i, 1); draw(); }}, `Remove zone ${i + 1}`))); };
@@ -233,6 +237,10 @@ function cam() {
       el('div.two', {}, Object.entries(LOOK).map(([k, t]) => field(t, {type: 'range', min: 0, max: 100, value: e.image[k], oninput: look(k)}))),
       el('p.muted', {}, 'The middle is no change.' + (e.protocol === 'unifi' ? ' You can also use the image settings in Protect. The last change is used.' : '')),
       el('div.row', {}, btn('Reset picture', () => { e.image = {mirror: false, flip: false, ...Object.fromEntries(Object.keys(LOOK).map(k => [k, 50]))}; again(); })),
+      el('h3', {}, 'Digital zoom'), pick('Digital zoom', e.zoom, [['auto', 'Auto: on if the camera has pan/tilt'], ['on', 'On'], ['off', 'Off']], set('zoom')),
+      field('Back to the full picture after (s, 0 = never)', {type: 'number', min: 0, max: 3600, value: e.zoom_back, oninput: set('zoom_back', 1)}),
+      el('p.muted', {}, 'Zoom changes the live view and the recordings. Protect does not record the parts that you do not see. Motion and AI still use the full picture.' +
+        (e.protocol === 'unifi' ? ' Protect shows the zoom control only for a PTZ model. If you turn zoom on for a camera with no pan/tilt, save, remove the camera from Protect, push “Adopt again”, then adopt it.' : ' In this connection mode, zoom works only with the buttons in this app.')),
       el('h3', {}, 'Text on the video'), el('div.two', {}, [['name', 'Name'], ['date', 'Date and time'], ['logo', 'Logo'], ['stats', 'Stats']].map(([k, t]) => check(t, e.osd[k], ev => e.osd[k] = ev.target.checked))),
       pick('Position', e.osd.place, PLACES, ev => e.osd.place = ev.target.value),
       field('Size', {type: 'range', min: 0, max: 100, value: e.osd.size, oninput: ev => e.osd.size = Number(ev.target.value)}),

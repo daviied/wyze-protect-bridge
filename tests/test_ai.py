@@ -195,6 +195,21 @@ async def flow(main, cfg, ctx, tmp):
             await asyncio.sleep(0.3)
             assert vc.session.x > x and vc.session.v == (0, 0)
 
+            # digital zoom from Protect: a zoom message has no x and y. Motion and AI keep the full picture.
+            await con.send("ContinuousMove", {"z": 1000}, False)
+            await asyncio.sleep(0.8)
+            await con.send("ContinuousMove", {"x": 0, "y": 0, "z": 0}, False)
+            await asyncio.sleep(0.3)
+            z = vc.out.zoom.scale
+            assert 1.3 < z <= 4 and vc.out.slot != vc.out.full
+            await asyncio.sleep(0.3)
+            assert vc.out.zoom.scale == z and (await cam())["status"]["zoom"] == round(z, 1)
+            await con.send("Preset", {"action": "go", "index": -1}, False)
+
+            async def whole():
+                return vc.out.zoom.scale == 1
+            await until(whole, 5, "home")
+
             # picture settings from Protect. The same values again do not replace a change made in the app.
             async def image(**want):
                 async def ok():
@@ -315,6 +330,7 @@ async def flow(main, cfg, ctx, tmp):
                 mp.setattr(type(vc), "can_talk", True)
                 mp.setattr(type(vc), "light", light)
                 mp.setattr(type(vc), "go_to", lambda self, n: seen["go"].append(n))
+                mp.setattr(vc, "spots", [{}] * 3)
                 mp.setattr(type(vc), "speak", lambda self, part: seen["pcm"].append(part))
                 n = len(con.msgs)
                 await call("PUT", f"cameras/{cid}", {"unifi_model": "auto"})
@@ -371,14 +387,14 @@ def test_worker(monkeypatch):
     monkeypatch.setattr(detect.Model.__init__, "__defaults__", (MODEL,))
     a = np.frombuffer(raw, np.uint8)
     n = 960 * 360
-    out = N(slot=None, t=0, live=True, w=960, h=360, source=None)
+    out = N(zoom=N(box=lambda b: [1, 2, 3, 4]), full=None, t=0, live=True, w=960, h=360, source=None)
     cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny", "ai_source": "always"}, active_zones=lambda: [], found=(0, ""))
     w = N(models={}, error="")
     st = [Tracker(), 0, 0, [], time.time() + 99]
     for i in range(5):                                        # the whole picture moves to the right
         planes = [np.roll(p, s, 1) for p, s in ((a[:n].reshape(360, 960), 80 * i), (a[n:n * 5 // 4].reshape(180, 480), 40 * i),
                                                 (a[n * 5 // 4:].reshape(180, 480), 40 * i))]
-        out.slot, out.t = b"".join(p.tobytes() for p in planes), 1000 + i
+        out.full, out.t = b"".join(p.tobytes() for p in planes), 1000 + i
         detect.Worker._one(w, cam, 1, st)
     assert [p for p, _ in sent] == ["/detections"] * 5 and sent[0][1]["boxes"] == []
     assert sent[-1][1]["frameWallMs"] == 1004000 and {b["type"] for b in sent[-1][1]["boxes"]} == {"animal"}

@@ -200,6 +200,48 @@ def test_look():
     assert m.box([100, 200, 50, 60]) == [850, 200, 50, 60] and m.direction("left") == "right" and m.direction("up") == "up"
 
 
+def test_zoom():
+    import numpy as np
+    from app.zoom import MOST, WHOLE, Zoom
+    w, h, now = 640, 360, time.time()
+    y = np.full((h, w), 40, np.uint8)
+    y[90:180, 160:320] = 200                                                        # left and up from the center
+    f = y.tobytes() + bytes([90]) * (w * h // 4) + bytes([160]) * (w * h // 4)
+    z = Zoom(w, h)
+    assert z(f) is f and z.box([1, 2, 3, 4]) == [1, 2, 3, 4]                        # no change costs nothing
+    z.move(0, 0, 1)
+    z._step(z.last + 1)
+    assert 1.9 < z.scale < 2.1
+    z.move(0, 0, 0)
+    z.at = (2.0, *z.at[1:])
+    a = np.frombuffer(z(f), np.uint8)
+    p = a[:w * h].reshape(h, w)
+    assert len(a) == len(f) and (p[5:175, 5:315] == 200).all() and (p[185:, 325:] == 40).all() and (a[w * h:w * h * 5 // 4] == 90).all() and (a[w * h * 5 // 4:] == 160).all()
+    assert z.box([250, 250, 250, 250]) == [0, 0, 500, 500] and z.box([0, 0, 100, 100]) == WHOLE and z.box(WHOLE) == WHOLE
+    z.move(-1, 1, 0)
+    z._step(z.last + 5)
+    assert z.at == (2.0, 0.25, 0.25)                                                # stops at the edge
+    z.move(0, 0, 1)
+    z._step(z.last + 60)
+    assert z.scale == MOST and z.speed == (0, 0, 0)                                 # a lost "stop"
+    z.move(0, 0, 0)
+    z._step(z.last + 119)
+    assert z.scale == MOST
+    z._step(z.last + 2)
+    assert z.at == (1, 0.5, 0.5)                                                    # the full picture comes back
+    z.back = 0
+    z.move(0, 0, .5)
+    z._step(z.last + 1)
+    z.move(0, 0, 0)
+    z._step(z.last + 9999)
+    assert z.scale > 1.3
+    z.move(0, 0, -1)
+    z._step(z.last + 5)
+    assert z.scale == 1
+    with pytest.raises(ValueError):
+        clean_camera(CAMERA, {"zoom": "x"})
+
+
 def test_motion_zones():
     """Motion counts only in the zones where it happens."""
     w, h = 640, 360
@@ -340,7 +382,7 @@ def test_ai_source():
     try:
         w = detect.Worker.__new__(detect.Worker)
         w.models, w.error = {"tiny": lambda *a: runs.append(1) or []}, ""
-        cam = N(flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(slot=b"x", t=time.time(), live=True, w=2, h=2, source=None),
+        cam = N(flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(zoom=N(box=lambda b: b), full=b"x", t=time.time(), live=True, w=2, h=2, source=None),
                 c={"ai_types": ["person", "vehicle"], "ai_source": "motion", "ai_rate": 5, "ai_model": "tiny", "ai_confidence": 50})
 
         def one():
@@ -388,4 +430,32 @@ def test_local_ptz():
         assert ses.rx.stdin.getvalue().endswith(b"1 0\n0 2\n")
         cam.c["path"] = "webrtc"                                                     # no commands on this path
         assert not cam.has_ptz
+    asyncio.run(run())
+
+
+def test_zoom_no_motor(tmp_path):
+    """Digital zoom on a camera with no motor: Protect gets a PTZ model, and pan moves in the picture."""
+    import asyncio
+    from types import SimpleNamespace as N
+    from app.camera import Camera
+    from app.unifi_ai import UnifiCam
+
+    async def run():
+        moves = []
+        cam = object.__new__(Camera)
+        cam.turning, cam.spots, cam.view_until, cam.talk = None, [], 0, None
+        cam.out = N(zoom=N(move=lambda *a: moves.append(a), home=lambda: moves.append("home")))
+        cam.c = {**CAMERA, "id": "x", "kind": "blink", "model": "owl", "vmac": "02:00:00:00:00:01", "name": "n"}
+        args = lambda: UnifiCam(cam, "1.1.1.1", "2.2.2.2", str(tmp_path / "u"), "rtsp://x", "http://x").command()
+        assert not cam.controls and "--ptz" not in args() and "UVC G6 Instant" in args()
+        cam.move("left", -1, 0, 0)
+        assert moves == []
+        cam.c = clean_camera(cam.c, {"zoom": "on"})
+        assert cam.controls and not cam.has_ptz and "--ptz" in args() and "UVC G5 PTZ" in args()
+        cam.move("left", -1, 0, 0)
+        cam.move(None, 0, 0, 1)
+        cam.go_home()
+        assert moves == [(-1, 0, 0), (0, 0, 1), "home"]
+        cam.c = clean_camera({**cam.c, "kind": "virtual"}, {"zoom": "off"})
+        assert cam.has_ptz and not cam.digital and cam.controls
     asyncio.run(run())

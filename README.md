@@ -65,7 +65,7 @@ Do not open the app to the internet without a VPN or an HTTPS proxy.
   The camera page shows how many pictures were damaged.
 - Live video empties AA batteries quickly. Use **Motion only**.
 - **Hide the Blink logo** blurs the top left corner of the picture. The logo is part of the video, so the picture below it is lost.
-- There is no pan/tilt. Video always goes through the Blink servers.
+- There is no motor for pan/tilt, but digital zoom works (see below). Video always goes through the Blink servers.
 
 ## Test with no camera
 
@@ -156,6 +156,19 @@ For the Solar Cam Pan. Some parts also work on other models. The commands come f
 - **Battery level** is on the camera page. The app asks Wyze each 15 minutes.
 - **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
 - **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.
+
+## Digital zoom
+
+The server cuts out a part of the picture and enlarges it, 4 times at most. This works for each Wyze, Blink and virtual camera.
+
+- **Auto** turns it on for cameras with pan/tilt. For other cameras, select **On**. Then Auto selects a PTZ model as the UniFi model (G5 PTZ for most
+  cameras), because Protect shows the zoom control only for PTZ models. Remove the camera from Protect, push **Adopt again**, then adopt it.
+- Use the zoom control in Protect or the buttons in the app. A camera with no motor can also pan and tilt in the zoomed picture.
+- **Zoom also changes the recordings:** Protect does not record the parts that you do not see. Thus, the full picture comes back after 2 minutes with
+  no command. You can change this time. **Home** in Protect does the same immediately.
+- Motion and AI use the full picture. If a person is not in the zoomed part, you still get the alert, but the thumbnail shows only the zoomed part.
+- Digital zoom adds no detail. Use the highest camera quality and Protect resolution for the best result.
+- A third-party (ONVIF) camera has only the buttons in the app.
 
 ## Picture settings
 

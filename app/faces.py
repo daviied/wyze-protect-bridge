@@ -210,7 +210,7 @@ class Faces:
             if not self.on:
                 continue
             for cam in list(self.cams()):
-                out, frame, t = cam.out, cam.out.slot, cam.out.t
+                out, frame, t = cam.out, cam.out.full, cam.out.t
                 busy = cam.flag or time.time() - cam.found[0] < 5         # only while something occurs
                 if not (cam.c["faces"] and busy and frame and out.live) or t - self.times.get(cam.c["id"], 0) < 0.5:
                     continue

@@ -99,6 +99,11 @@ async def flow(main, sources, cfg):
             await asyncio.sleep(0.6)
             await call("POST", f"cameras/{v}/ptz", {"direction": "stop"})
             assert m.session.x > x
+            for d, good in (("in", lambda: m.out.zoom.scale > 1.2), ("full", lambda: m.out.zoom.scale == 1)):
+                await call("POST", f"cameras/{v}/ptz", {"direction": d})
+                await asyncio.sleep(0.6)
+                await call("POST", f"cameras/{v}/ptz", {"direction": "stop"})
+                assert good()
             await call("PUT", f"cameras/{v}", {"sensitivity": 0})
             await call("POST", f"cameras/{v}/sleep")
             assert "PTZConfiguration" in await onvif(18950, "<GetProfiles/>", "media_service")
