@@ -40,7 +40,7 @@ class Console:
         self.headers = {}
 
     async def camera(self, req):
-        self.headers = dict(req.headers)
+        self.headers, self.start = dict(req.headers), len(self.msgs)
         ws = self.ws = web.WebSocketResponse(protocols=["secure_transfer"])
         await ws.prepare(req)
         async for m in ws:
@@ -317,8 +317,11 @@ async def flow(main, cfg, ctx, tmp):
             async def model():
                 return con.headers.get("camera-model") == "0xa602" or None
             await until(model, 20, "the selected model")
-            hello = [m["payload"] for m in con.msgs if m["functionName"] == "ubnt_avclient_hello"][-1]
-            assert (hello["model"], hello["sysid"], hello["platform"]) == ("UVC G6 Dome", 0xa602, "sav539g")
+
+            async def dome():
+                hello = [m["payload"] for m in con.msgs if m["functionName"] == "ubnt_avclient_hello"][-1]
+                return (hello["model"], hello["sysid"], hello["platform"]) == ("UVC G6 Dome", 0xa602, "sav539g")
+            await until(dome, 5, "the name of the selected model")
 
             # light, Home and talk from Protect. The virtual camera has none of these, so watch the calls.
             seen = {"light": [], "go": [], "pcm": []}
@@ -332,8 +335,12 @@ async def flow(main, cfg, ctx, tmp):
                 mp.setattr(type(vc), "go_to", lambda self, n: seen["go"].append(n))
                 mp.setattr(vc, "spots", [{}] * 3)
                 mp.setattr(type(vc), "speak", lambda self, part: seen["pcm"].append(part))
-                n = len(con.msgs)
                 await call("PUT", f"cameras/{cid}", {"unifi_model": "auto"})
+
+                async def back():
+                    return con.headers.get("camera-model") == "0xa604"
+                await until(back, 20, "the automatic model")
+                n = con.start                                 # the messages of the new connection only
 
                 async def flags():
                     return [m["payload"]["features"] for m in con.msgs[n:] if m["functionName"] == "ubnt_avclient_paramAgreement"]
