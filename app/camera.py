@@ -87,6 +87,8 @@ class Camera:
                 q.put_nowait(flag)
 
     def viewer_count(self, n):
+        if self.c["protocol"] == "unifi":        # Protect always has one connection for its recordings
+            self.viewers.base = max(1, self.viewers.base)
         viewing = self.viewers.update(n, time.time())
         if viewing and not self.viewing:
             log.info("%s: live view opened", self.c["name"])

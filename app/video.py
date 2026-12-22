@@ -180,9 +180,9 @@ class Output:
         return slot if slot is not None and time.time() - self.t < STALE else self.black
 
     def _cmd(self):
-        g = str(self.fps * 2)
+        g = str(self.fps)                                    # a key picture each second: live view opens faster
         x = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
-             "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "2",
+             "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "1" if self.fps <= 20 else "2",      # a second thread adds a delay of one picture
              # One slice for each picture. The live view of Protect shows only the first slice, and smears the rest.
              "-x264-params", "sliced-threads=0:slices=1"]
 

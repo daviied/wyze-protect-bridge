@@ -155,3 +155,15 @@ def test_one_slice(tmp_path):
     for f in ("x.h264", "y.h264"):
         kinds = [m[0] & 31 for m in re.findall(b"\0\0\1(.)", (tmp_path / f).read_bytes(), re.S)]
         assert sum(k in (1, 5) for k in kinds) == 8
+
+
+def test_unifi_viewer():
+    """The permanent connection of Protect is not a person."""
+    from types import SimpleNamespace as N
+    from app.camera import Camera, Viewers
+    for protocol, one, two in (("unifi", False, True), ("onvif", True, True)):
+        cam = N(c={"protocol": protocol, "name": "x"}, viewers=Viewers(), viewing=False)
+        Camera.viewer_count(cam, 1)
+        assert cam.viewing == one
+        Camera.viewer_count(cam, 2)
+        assert cam.viewing == two

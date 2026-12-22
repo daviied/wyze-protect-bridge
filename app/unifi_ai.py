@@ -48,6 +48,9 @@ class UnifiCam:
             async for raw in self.proc.stdout:
                 line = re.sub(r"\x1b\[[\d;]*m", "", raw.decode(errors="replace")).strip()
                 self.state = next((s for t, s in STATES if t in line), self.state)
+                fn = re.search(r"Processing \[(\w+)\]", line)
+                if fn and fn[1] != "ubnt_avclient_time":
+                    log.info("%s: message from Protect: %s", self.cam.c["name"], fn[1])
                 log.debug("%s: %s", self.cam.c["name"], re.sub(r"//\S+@", "//", line))
             code = await self.proc.wait()
             log.warning("%s: the UniFi connection stopped with code %s: %s", self.cam.c["name"], code, re.sub(r"//\S+@", "//", line)[:200])

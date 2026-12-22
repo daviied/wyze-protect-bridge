@@ -106,6 +106,8 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 
 - **Live view wake is a best guess.** Protect does not tell a camera that a person is watching. The bridge wakes the
   camera when Protect opens more connections than usual. If your Protect version does not open one, use **Go live**.
+  In the UniFi AI mode, Protect keeps one permanent connection, so this usually does not work: live view is black while the camera
+  sleeps. Use **Always live** for a camera that is plugged in.
 - Usually the first seconds of motion are black, because the camera must wake.
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt commands come from the Cam Pan v4. They are not confirmed on the Solar Cam Pan.

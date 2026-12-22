@@ -189,6 +189,7 @@ function cam() {
     }
     if (c.model === 'ME_WCO3' && (e.mode === 'always' || e.mode === 'daynight')) f.append(el('p.warn', {}, 'Nonstop video uses more power than the small solar panel makes. Plug the camera in.'));
     if (c.kind === 'blink') f.append(el('p.warn', {}, 'Blink ends each live view after some minutes. The app then opens a new one. Much live video empties the batteries quickly.'));
+    if (e.protocol === 'unifi' && e.mode !== 'always') f.append(el('p.warn', {}, 'With “UniFi camera: motion and AI”, the app usually cannot see that you open live view in Protect. The live view is black while the camera sleeps. Push “Go live” in this app, or select “Always live” if the camera is plugged in.'));
     f.append(check('Wake when I open live view in Protect', e.wake_on_view, set('wake_on_view')),
       el('h3', {}, 'Motion'), el('div.two', {}, field('Stay live after motion (s)', {type: 'number', min: 10, max: 600, value: e.hold, oninput: set('hold', 1)}),
         field('Longest clip (s)', {type: 'number', min: 30, max: 3600, value: e.max_clip, oninput: set('max_clip', 1)})),
