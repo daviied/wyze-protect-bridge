@@ -70,7 +70,7 @@ class Console:
         w.close()
 
     def events(self, name, edge=None):
-        return [m for m in self.msgs if m["functionName"] == name and edge in (None, m["payload"]["edgeType"])]
+        return [m for m in self.msgs if m["functionName"] == name and edge in (None, m["payload"].get("edgeType"))]
 
 
 async def adopt(token):
@@ -151,6 +151,8 @@ async def flow(main, cfg, ctx, tmp):
             mac = bytes.fromhex((await cam())["vmac"].replace(":", ""))
             assert mac in reply and b"CV25Z" in reply                          # a camera with pan/tilt
             await until(lambda: unifi("connected"), 20, "connection")
+            hello = con.events("ubnt_avclient_hello")[0]["payload"]["features"]
+            assert hello["downScaleResolutions"] == [[640, 360]] and "3840" not in json.dumps(hello)
             assert con.headers["camera-mac"] == mac.hex().upper()
             assert oct(os.stat(tmp / "unifi" / cid / "token").st_mode)[-3:] == "600"
 

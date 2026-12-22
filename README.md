@@ -90,6 +90,7 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 5. In Protect, turn on person, vehicle and animal detection for the camera, and draw a smart detection zone.
 
 - Packages, faces and license plates are not possible.
+- The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
 - AI works only while the camera sends live video. It does not see through the black picture.
 - A parked car is hidden until it moves. A person must be in two pictures.
 - Protect must be able to connect to the camera address on TCP 443 and UDP 10001. `NET_MODE=shared` does not work with this.

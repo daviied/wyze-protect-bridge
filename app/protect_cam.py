@@ -15,6 +15,12 @@ class BridgeCam(RTSPCam):
         super().add_parser(parser)
         parser.add_argument("--control-url", required=True)
 
+    async def get_feature_flags(self):
+        """The bridge always reports 4K. Report the size of the video that this camera sends."""
+        flags = await super().get_feature_flags()
+        flags.update(maxScaleDownLevel=0, downScaleResolutions=[[self.args.hi_width, self.args.hi_height]])
+        return flags
+
     async def _on_ai_boxes(self, boxes, **kw):
         """Obey the detection types and zones that the user set in Protect."""
         keep = []
