@@ -15,7 +15,7 @@ cameras and a virtual test camera also work with it.
 
 - Protect always gets a stream. The picture is **black** while the camera sleeps.
 - The app selects the video path for each model. You can change it in the camera settings.
-- There is no audio.
+- There is no audio. In the UniFi AI mode the app sends a silent track, because the browser player of Protect needs one.
 
 | Video path | Cameras |
 |---|---|

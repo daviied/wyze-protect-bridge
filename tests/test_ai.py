@@ -160,6 +160,11 @@ async def flow(main, cfg, ctx, tmp):
                 return len(con.flv) > 3000 or None                         # the black picture is very small
             await until(video, 20, "recording stream")
             assert con.flv[:3] == b"FLV"
+            kinds, at = set(), 13                                              # the browser player needs video and sound
+            while at + 11 < len(con.flv):
+                kinds.add(con.flv[at])
+                at += 11 + int.from_bytes(con.flv[at + 1:at + 4], "big") + 4 + 16
+            assert {8, 9} <= kinds <= {8, 9, 18}
 
             # motion, then a person
             await call("POST", f"cameras/{cid}/test-motion")
