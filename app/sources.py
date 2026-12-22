@@ -200,7 +200,7 @@ class BlinkSession(Decoded):
             self.error = f"Blink stream: {type(e).__name__}"
         finally:
             g = self.guard
-            log.info("Blink video: %s pictures, %s damaged, %s gaps, %s blocks dropped", g.pictures, g.damaged, g.gaps, getattr(self.source, "dropped", 0))
+            log.info("Blink video: %s pictures, %s damaged, %s gaps, %s extra bytes", g.pictures, g.damaged, g.gaps, getattr(self.source, "dropped", 0))
             self.dead = True
             self.loop.run_in_executor(None, self.close)
 

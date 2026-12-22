@@ -11,6 +11,7 @@ from .wyze import WyzeError
 
 log = logging.getLogger("camera")
 ROTATE = 50 * 60          # the Agora token is good for 60 minutes: change over before that
+BLINK_FIRST = 120          # Blink can need up to 2 minutes to start
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
 OUTPUT_KEYS = ("height", "fps", "bitrate")
@@ -123,6 +124,10 @@ class Camera:
         return p[self.path_no % len(p)]
 
     @property
+    def patience(self):
+        return BLINK_FIRST if self.c["kind"] == "blink" else FIRST_FRAME
+
+    @property
     def has_ptz(self):
         return self.virtual or self.c["model"] in models.PTZ
 
@@ -202,7 +207,7 @@ class Camera:
         s, n = self.session, self.next
         if s and s.dead and s.first and time.time() - s.first > 20:      # normal end: some cameras limit the time
             return self.stop()
-        if s and (s.dead or (not s.first and now - s.started > FIRST_FRAME) or (s.first and self.out.source is s and now - self.out.t > 15)):
+        if s and (s.dead or (not s.first and now - s.started > self.patience) or (s.first and self.out.source is s and now - self.out.t > 15)):
             self.fail(s.error or "No video from the camera")
             self.stop()
             return
@@ -215,7 +220,7 @@ class Camera:
             self.out.select(n, self.c["sensitivity"])
             self.session, self.next = n, None
             self.dispose(s)
-        elif n and (n.dead or now - n.started > FIRST_FRAME):
+        elif n and (n.dead or now - n.started > self.patience):
             self.next = None
             self.retry_at = now + 60
             self.dispose(n)

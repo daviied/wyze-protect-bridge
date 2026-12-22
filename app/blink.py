@@ -17,23 +17,36 @@ KINDS = {"cameras": "default", "owls": "mini", "doorbells": "doorbell"}
 
 
 class LiveStream(BlinkLiveStream):
-    """blinkpy drops each block that does not start with 0x47. This is wrong if a TS packet continues in the next block."""
+    """blinkpy drops each block that does not start with 0x47. This is wrong if a TS packet continues in the next block.
 
-    rest, dropped = b"", 0
+    This version keeps all video data and finds the packets itself. It skips only bytes that are not part of a packet.
+    """
+
+    rest, dropped = b"", 0                       # dropped: bytes
 
     async def _read_packet(self):
         kind, data = await super()._read_packet()
         if kind != 0 or not data:
             return kind, data
-        whole = lambda d: d and all(d[i] == 0x47 for i in range(0, len(d), 188))
-        if self.rest and whole(self.rest + data):
-            data = self.rest + data
-        elif self.rest or not whole(data):
-            self.dropped += 1
-            data = data if whole(data) else b""
-        n = len(data) // 188 * 188
-        self.rest = data[n:]
-        return kind, data[:n]
+        data, out, i = self.rest + data, [], 0
+        while len(data) - i >= 188:
+            if data[i] == 0x47 and (len(data) - i == 188 or data[i + 188] == 0x47 or data[i + 188:].find(0x47) < 0
+                                    or self._sync(data, i)):
+                out.append(data[i:i + 188])
+                i += 188
+            else:
+                n = data.find(b"\x47", i + 1)
+                n = len(data) if n < 0 else n
+                self.dropped += n - i
+                i = n
+        self.rest = data[i:]
+        return kind, b"".join(out)
+
+    @staticmethod
+    def _sync(data, i):
+        """True if a packet starts at i, and a few extra bytes come before the next one."""
+        n = data.find(b"\x47", i + 188, i + 188 + 32)
+        return n > 0 and (n + 188 >= len(data) or 0x47 in data[n + 188:n + 188 + 32])
 
 
 class BlinkError(WyzeError):

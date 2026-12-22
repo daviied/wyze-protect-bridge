@@ -194,3 +194,32 @@ def test_logo():
         s.close()
         y = got[0][:640 * 360]
         assert (y[15 * 640 + 30] < 135) == hide and y[220 * 640 + 320] > 200       # only the logo goes away
+
+
+def test_blocks():
+    """No video is lost, however Blink divides the data."""
+    from app.blink import LiveStream
+    from app.sources import TsGuard
+    ts = subprocess.run("ffmpeg -v error -f lavfi -i testsrc2=size=1280x720:rate=15 -f lavfi -i sine -t 4 -c:v libx264 -preset ultrafast -bf 0 "
+                        "-pix_fmt yuv420p -c:a aac -f mpegts -".split(), capture_output=True).stdout
+    packets = [ts[i:i + 188] for i in range(0, len(ts), 188)]
+
+    def join(n, extra=b""):
+        return [b"".join(packets[i:i + n]) + extra for i in range(0, len(packets), n)]
+
+    async def read(blocks):
+        r = asyncio.StreamReader(limit=2 ** 26)
+        for b in blocks:
+            r.feed_data(b"\0" * 5 + len(b).to_bytes(4, "big") + b)
+        r.feed_eof()
+        s, g = LiveStream.__new__(LiveStream), TsGuard()
+        s.target_reader = r
+        try:
+            while True:
+                g.feed((await s._read_packet())[1])
+        except asyncio.IncompleteReadError:
+            g.flush()
+        return g
+    for blocks in (join(7), join(1), join(7, b"\0\0\0\1"), join(1, b"\0\0\0\1"), [ts[i:i + 777] for i in range(0, len(ts), 777)]):
+        g = asyncio.run(read(blocks))
+        assert g.pictures == 60 and g.damaged <= 3
