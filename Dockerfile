@@ -1,4 +1,5 @@
 FROM bluenviron/mediamtx:1.15.0 AS mtx
+FROM alexxit/go2rtc:1.11.0 AS go2rtc
 
 FROM python:3.13-slim AS agora
 ARG TARGETARCH
@@ -22,9 +23,11 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
+COPY --from=go2rtc /usr/local/bin/go2rtc /usr/local/bin/go2rtc
 COPY --from=agora /opt/agora /opt/agora
 ENV PYTHONPATH=/srv:/opt/agora AGORA_LIBS=/opt/agora/agora/agora_sdk DATA_DIR=/data PYTHONUNBUFFERED=1
-# Fail the build if the SDK cannot load.
+# Fail the build if go2rtc or the SDK cannot load.
+RUN go2rtc --version
 RUN LD_LIBRARY_PATH=$AGORA_LIBS python -c "from agora.rtc.agora_service import AgoraService; from agora.rtc.rtc_connection import RTCConnection"
 COPY app app
 COPY public public

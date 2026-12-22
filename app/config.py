@@ -1,6 +1,8 @@
 """Settings file. Holds secrets, so it is written with mode 0600."""
 import copy, hashlib, hmac, json, os, re, secrets, tempfile
 
+from .models import PATHS
+
 DATA = os.environ.get("DATA_DIR", "/data")
 MODES = ("motion", "schedule", "daynight", "always")
 HEIGHTS = {360: 640, 720: 1280, 1080: 1920, 1296: 2304}
@@ -17,7 +19,8 @@ DEFAULTS = {
     "cameras": [],
 }
 CAMERA = {
-    "id": "", "name": "", "mac": "", "model": "", "enabled": True,
+    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True,
+    "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
     "hold": 45, "max_clip": 300, "wake_on_view": True, "view_time": 120,
@@ -65,7 +68,8 @@ def clean_camera(old, new):
         c["name"] = str(new["name"]).strip()[:40] or c["name"]
     if "ip" in new:
         c["ip"] = str(ipaddress.IPv4Address(new["ip"].strip())) if new["ip"].strip() else ""
-    for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun"))):
+    for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun")),
+                       ("path", ("auto", *PATHS))):
         if k in new:
             if new[k] not in allowed:
                 raise ValueError(f"Bad {k}")
@@ -78,7 +82,8 @@ def clean_camera(old, new):
         if k in new:
             c[k] = _hhmm(new[k])
     for k, lo, hi in (("hold", 10, 600), ("max_clip", 30, 3600), ("view_time", 30, 3600),
-                      ("sensitivity", 0, 100), ("fps", 5, 30), ("bitrate", 200, 12000)):
+                      ("sensitivity", 0, 100), ("fps", 5, 30), ("bitrate", 200, 12000),
+                      ("auto_motion", 0, 1440)):
         if k in new:
             c[k] = _int(new[k], lo, hi, k)
     if "windows" in new:

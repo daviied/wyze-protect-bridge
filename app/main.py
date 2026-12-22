@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 
-from . import lan
+from . import lan, models
 from .camera import Camera
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
 from .onvif import Device, Discovery
@@ -80,7 +80,8 @@ class Manager:
             if not c["enabled"]:
                 return await self._remove(cid)
             if not cam:
-                cam = self.cams[cid] = Camera(self.cfg, c, self.wyze, f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}")
+                cam = self.cams[cid] = Camera(self.cfg, c, self.wyze, f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
+                                             f"http://127.0.0.1:{PORT}/internal/signal")
             else:
                 await cam.update(c)
             dev = self.devs.get(cid)
@@ -144,7 +145,7 @@ class Manager:
         since = int(time.time() * 1000)
         while True:
             await asyncio.sleep(4)
-            by_mac = {c.c["mac"]: c for c in self.cams.values()}
+            by_mac = {c.c["mac"]: c for c in self.cams.values() if not c.virtual}
             if not (by_mac and self.wyze.ready):
                 continue
             try:
@@ -265,7 +266,7 @@ async def state(req):
     cams = []
     for c in cfg["cameras"]:
         dev = m.devs.get(c["id"])
-        cams.append({**c, "address": f"{dev[0].host}:{dev[0].port}" if dev else "", "net_error": m.net_error.get(c["id"], ""),
+        cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
     return web.json_response({
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
@@ -313,25 +314,58 @@ async def settings(req):
 async def discover(req):
     cfg = req.app["cfg"]
     have = {c["mac"] for c in cfg["cameras"]}
-    return web.json_response([{**c, "added": c["mac"] in have} for c in await req.app["m"].wyze.cameras()])
+    return web.json_response([{**c, **models.info(c["model"]), "added": c["mac"] in have} for c in await req.app["m"].wyze.cameras()])
 
 
 @routes.post("/api/cameras")
 async def add(req):
     cfg, m, d = req.app["cfg"], req.app["m"], await req.json()
-    found = next((c for c in await m.wyze.cameras() if c["mac"] == d["mac"]), None)
-    if not found:
-        raise ValueError("Camera not found in the Wyze account")
-    cid = "".join(ch for ch in found["mac"].lower() if ch.isalnum() or ch == "_")
-    if cfg.camera(cid):
-        raise ValueError("This camera is already added")
-    c = clean_camera({"id": cid, "mac": found["mac"], "model": found["model"], "name": found["name"][:40],
-                      "vmac": virtual_mac(cid)}, {"ip": d.get("ip", "")})
+    if d.get("virtual"):
+        cid = "virtual" + secrets.token_hex(4)
+        base = {"kind": "virtual", "name": "Virtual camera"}
+    else:
+        found = await find(req, d["mac"])
+        cid = "".join(ch for ch in found["mac"].lower() if ch.isalnum() or ch == "_")
+        # A camera with a cable can be live all the time. A battery camera cannot.
+        base = {"mac": found["mac"], "model": found["model"], "name": found["name"][:40],
+                "mode": "motion" if found["model"] in models.BATTERY or found["model"] not in models.MODELS else "always"}
+    c = clean_camera({**base, "id": cid, "vmac": virtual_mac(cid)}, {"ip": d.get("ip", "")})
     check_ip(cfg, c)
     cfg["cameras"].append(c)
     cfg.save()
     await m.apply(c)
     return web.json_response({"id": cid})
+
+
+async def find(req, mac):
+    found = next((c for c in await req.app["m"].wyze.cameras() if c["mac"] == mac), None)
+    if not found:
+        raise ValueError("Camera not found in the Wyze account")
+    if any(c["mac"] == mac for c in req.app["cfg"]["cameras"]):
+        raise ValueError("This camera is already added")
+    return found
+
+
+@routes.post("/api/cameras/{id}/connect")
+async def connect(req):
+    """Replace a virtual camera with a real one. The address stays the same, so Protect keeps the camera."""
+    cfg, old = req.app["cfg"], get_cam(req)
+    if old["kind"] != "virtual":
+        raise ValueError("This is not a virtual camera")
+    found = await find(req, (await req.json())["mac"])
+    c = {**old, "kind": "wyze", "mac": found["mac"], "model": found["model"], "name": found["name"][:40]}
+    cfg["cameras"][cfg["cameras"].index(old)] = c
+    cfg.save()
+    await req.app["m"].apply(c)
+    return web.json_response({"ok": True})
+
+
+@routes.get("/internal/signal/{id}/{key}")
+async def signal(req):
+    """go2rtc gets its WebRTC data here, one time. The key is random and never leaves the container."""
+    cam = req.app["m"].cams.get(req.match_info["id"])
+    data = cam and cam.signals.pop(req.match_info["key"], None)
+    return web.json_response(data or {"result": "not found"}, status=200 if data else 404)
 
 
 def check_ip(cfg, c):

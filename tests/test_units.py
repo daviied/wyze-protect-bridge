@@ -5,10 +5,11 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from app import wyze
+from app import models, wyze
 from app.camera import Viewers
 from app.config import CAMERA, Config, clean_camera, virtual_mac
 from app.onvif import direction, duration
+from app.sources import clean_error
 from app.schedule import in_window, mode_live, sun_times
 from app.video import Motion
 
@@ -104,3 +105,15 @@ def test_config(tmp_path):
         with pytest.raises(ValueError):
             clean_camera(CAMERA, bad)
     assert clean_camera(CAMERA, {"mac": "evil"})["mac"] == ""
+
+
+def test_models():
+    assert models.paths("HL_CAM4") == ("local", "webrtc") and models.paths("HL_CAM4", "lake") == ("lake",)
+    assert models.paths("NEW") == models.PATHS and models.info("NEW")["note"]
+    with pytest.raises(ValueError):
+        clean_camera({}, {"path": "x"})
+
+
+def test_no_key_in_error():
+    e = clean_error("dial wyze://1.2.3.4?uid=U&enr=SECRET: timeout, webrtc:http://127.0.0.1:1/internal/KEY#format=wyze x")
+    assert "SECRET" not in e and "KEY" not in e and "timeout" in e

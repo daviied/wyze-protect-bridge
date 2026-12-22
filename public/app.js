@@ -57,6 +57,7 @@ function gate() {
 }
 
 const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
+const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', virtual: 'Virtual'};
 function badges(c) {
   const s = c.status;
   if (!s) return [el('span.tag.sleep', {}, 'Off')];
@@ -67,12 +68,10 @@ function info(c) {
   const s = c.status;
   return [c.net_error && el('p.err', {}, 'Network: ' + c.net_error), s && s.error && el('p.err', {}, s.error),
     s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
-    s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : ''))];
+    s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}`)];
 }
 const shot = c => el('img.shot', {alt: 'Picture from ' + c.name, src: c.status ? `/api/cameras/${c.id}/frame.jpg?${Date.now()}` : '/black.svg'});
 function cams() {
-  if (!S.account.ready) return main.append(el('div.card.narrow', {}, el('h2', {}, 'Connect your Wyze account'),
-    el('p.muted', {}, 'Then you can add cameras.'), btn('Open settings', () => go('set'), 'pri')));
   if (S.account.error) main.append(el('p.err', {}, S.account.error));
   const g = el('div.grid'), parts = {};
   for (const c of S.cameras) {
@@ -81,18 +80,23 @@ function cams() {
       c.status && btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), '', 'Waking the camera'))));
   }
   main.append(g);
-  const box = el('div.card', {style: 'margin-top:16px'}, el('h2', {}, 'Add a camera'));
-  box.append(btn('Find cameras', async () => {
+  const box = el('div.card', {style: S.cameras.length ? 'margin-top:16px' : ''}, el('h2', {}, 'Add a camera'));
+  const vip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for the virtual camera'});
+  box.append(el('div.win', {}, el('div', {}, 'Virtual camera ', el('span.muted', {}, 'for tests. You can replace it with a real camera later')),
+    el('div.row', {}, !S.shared && vip, btn('Add virtual camera', async () => {
+      const r = await api('cameras', 'POST', {virtual: true, ip: vip.value}); await go('cam', r.id); }, S.account.ready ? '' : 'pri'))));
+  if (!S.account.ready) box.append(el('div.win', {}, el('div', {}, 'Wyze cameras'), el('div.row', {}, btn('Connect your Wyze account', () => go('set')))));
+  else box.append(btn('Find Wyze cameras', async () => {
     const list = await api('discover');
-    box.querySelectorAll('.win').forEach(x => x.remove());
+    box.querySelectorAll('.found').forEach(x => x.remove());
     if (!list.length) toast('No cameras in this account');
     for (const f of list) {
       const ip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for ' + f.name});
-      box.append(el('div.win', {}, el('div', {}, f.name, ' ', el('span.muted', {}, f.model)),
+      box.append(el('div.win.found', {}, el('div', {}, f.name, ' ', el('span.muted', {}, `${f.model_name} · ${PATH[f.paths[0]]}`)), f.note && el('p.warn', {}, f.note),
         f.added ? el('p.muted', {}, 'Added') : el('div.row', {}, !S.shared && ip,
           btn('Add', async () => { const r = await api('cameras', 'POST', {mac: f.mac, ip: ip.value}); await go('cam', r.id); }, 'pri'))));
     }
-    if (!S.shared) box.append(el('p.muted.win', {}, 'Use a free address that your router does not give to other devices.'));
+    if (!S.shared) box.append(el('p.muted.win.found', {}, 'Use a free address that your router does not give to other devices.'));
   }));
   main.append(box);
   every(3000, async () => {
@@ -122,18 +126,30 @@ function cam() {
   };
   main.append(btn('← Cameras', () => go('cams')), el('div.grid', {style: 'margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start'},
     el('div.card.cam', {}, img, el('h2', {}, c.name), b, i,
-      c.status && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
+      c.status && c.status.ptz && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
         el('i'), P('down', '▼', 'Tilt down'), el('i')),
       c.status && el('div.row', {}, btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), 'pri', 'Waking the camera'),
         btn('Sleep', () => api(`cameras/${c.id}/sleep`, 'POST'), '', 'Back to the set mode'),
         btn('Test motion', () => api(`cameras/${c.id}/test-motion`, 'POST'), '', 'Motion sent to Protect'))),
-    form()));
+    form(), c.kind === 'virtual' && real()));
   let busy = false;
   every(700, () => { if (busy || !c.status) return; busy = true; const n = new Image();
     n.onload = () => { img.src = n.src; busy = false; }; n.onerror = () => busy = false; n.src = shot(c).src; });
   every(2500, async () => { await load(); const n = S && S.cameras && S.cameras.find(x => x.id === camId); if (!n || view !== 'cam') return;
     b.replaceChildren(...badges(n).filter(Boolean)); i.replaceChildren(...info(n).filter(Boolean)); });
 
+  function real() {
+    const r = el('div.card', {}, el('h2', {}, 'Replace with a real camera'),
+      el('p.muted', {}, 'The address and the settings stay the same. Thus, Protect keeps this camera.'));
+    r.append(S.account.ready ? btn('Find Wyze cameras', async () => {
+      const list = (await api('discover')).filter(f => !f.added);
+      r.querySelectorAll('.win').forEach(x => x.remove());
+      if (!list.length) toast('No more cameras in this account');
+      for (const f of list) r.append(el('div.win', {}, el('div', {}, f.name, ' ', el('span.muted', {}, f.model_name)), f.note && el('p.warn', {}, f.note),
+        btn('Use this camera', async () => { await api(`cameras/${c.id}/connect`, 'POST', {mac: f.mac}); await go('cam', c.id); }, 'pri', 'Connected')));
+    }) : btn('Connect your Wyze account', () => go('set')));
+    return r;
+  }
   function form() {
     const f = el('div.card'), again = () => f.replaceWith(form()), stay = k => ev => { set(k)(ev); again(); };
     f.append(el('h2', {}, 'Camera settings'), check('Camera on', e.enabled, set('enabled')),
@@ -154,12 +170,14 @@ function cam() {
           btn('Remove', () => { e.windows.splice(n, 1); again(); }, 'del')))));
       f.append(btn('Add a time', () => { e.windows.push({days: [0, 1, 2, 3, 4, 5, 6], start: '08:00', end: '09:00'}); again(); }));
     }
-    if (e.mode === 'always' || e.mode === 'daynight') f.append(el('p.warn', {}, 'Nonstop video uses more power than the small solar panel makes. Plug the camera in.'));
+    if (c.model === 'ME_WCO3' && (e.mode === 'always' || e.mode === 'daynight')) f.append(el('p.warn', {}, 'Nonstop video uses more power than the small solar panel makes. Plug the camera in.'));
     f.append(check('Wake when I open live view in Protect', e.wake_on_view, set('wake_on_view')),
       el('h3', {}, 'Motion'), el('div.two', {}, field('Stay live after motion (s)', {type: 'number', min: 10, max: 600, value: e.hold, oninput: set('hold', 1)}),
         field('Longest clip (s)', {type: 'number', min: 30, max: 3600, value: e.max_clip, oninput: set('max_clip', 1)})),
       field('Sensitivity while live (0 = off)', {type: 'range', min: 0, max: 100, value: e.sensitivity, oninput: set('sensitivity', 1)}),
-      el('h3', {}, 'Quality'), pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
+      c.kind !== 'virtual' ? '' : field('Automatic motion: each … minutes (0 = off)', {type: 'number', min: 0, max: 1440, value: e.auto_motion, oninput: set('auto_motion', 1)}),
+      el('h3', {}, 'Quality'), c.kind === 'virtual' ? '' : pick('Video path', e.path, ['auto', 'local', 'webrtc', 'lake'].map(x => [x, PATH[x]]), set('path')),
+      c.kind === 'virtual' ? '' : pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
         pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),

@@ -205,14 +205,15 @@ class Device:
                 "</tt:WSPausableSubscriptionManagerInterfaceSupport></tt:Events>"
                 f"<tt:Media><tt:XAddr>{b}/onvif/media_service</tt:XAddr><tt:StreamingCapabilities><tt:RTPMulticast>false</tt:RTPMulticast>"
                 "<tt:RTP_TCP>true</tt:RTP_TCP><tt:RTP_RTSP_TCP>true</tt:RTP_RTSP_TCP></tt:StreamingCapabilities></tt:Media>"
-                f"<tt:PTZ><tt:XAddr>{b}/onvif/ptz_service</tt:XAddr></tt:PTZ></tds:Capabilities></tds:GetCapabilitiesResponse>")
+                + (f"<tt:PTZ><tt:XAddr>{b}/onvif/ptz_service</tt:XAddr></tt:PTZ>" if self.cam.has_ptz else "")
+                + "</tds:Capabilities></tds:GetCapabilitiesResponse>")
 
     def do_GetServices(self, op, _):
         def s(ns, path):
             return (f"<tds:Service><tds:Namespace>http://www.onvif.org/{ns}</tds:Namespace><tds:XAddr>{self.base}/onvif/{path}</tds:XAddr>"
                     "<tds:Version><tt:Major>2</tt:Major><tt:Minor>5</tt:Minor></tds:Version></tds:Service>")
         return ("<tds:GetServicesResponse>" + s("ver10/device/wsdl", "device_service") + s("ver10/media/wsdl", "media_service")
-                + s("ver10/events/wsdl", "event_service") + s("ver20/ptz/wsdl", "ptz_service") + "</tds:GetServicesResponse>")
+                + s("ver10/events/wsdl", "event_service") + (s("ver20/ptz/wsdl", "ptz_service") if self.cam.has_ptz else "") + "</tds:GetServicesResponse>")
 
     def service_capabilities(self, op):
         ns = op.tag
@@ -231,7 +232,7 @@ class Device:
     def scopes(self):
         n = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "_" for ch in self.cam.c["name"])
         return [f"onvif://www.onvif.org/{x}" for x in
-                ("type/video_encoder", "type/ptz", "Profile/Streaming", "hardware/Wyze", "name/" + n, "location/home")]
+                ("type/video_encoder", *(["type/ptz"] if self.cam.has_ptz else []), "Profile/Streaming", "hardware/Wyze", "name/" + n, "location/home")]
 
     def do_GetScopes(self, op, _):
         return "<tds:GetScopesResponse>" + "".join(
@@ -289,7 +290,7 @@ class Device:
     def profile(self, name, tag):
         # Element order comes from the ONVIF schema.
         return (f'<{tag} token="{name}" fixed="true"><tt:Name>{name}</tt:Name>' + self.source_config() + self.encoder(name)
-                + self.ptz_config() + f"</{tag}>")
+                + (self.ptz_config() if self.cam.has_ptz else "") + f"</{tag}>")
 
     def do_GetProfiles(self, op, _):
         return ("<trt:GetProfilesResponse>" + self.profile("main", "trt:Profiles") + self.profile("sub", "trt:Profiles")

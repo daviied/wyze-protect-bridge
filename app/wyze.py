@@ -4,6 +4,7 @@ Protocol facts come from the public wyzeapy and docker-wyze-bridge projects. The
 are part of Wyze's public apps. They are not account secrets.
 """
 import asyncio, base64, hashlib, hmac, json, logging, random, struct, time, uuid
+from urllib.parse import unquote
 
 import aiohttp
 
@@ -88,6 +89,7 @@ class Wyze:
         self.error = ""
         self.lock = asyncio.Lock()
         self.http = None
+        self.devices, self.listed = {}, 0
 
     @property
     def ready(self):
@@ -175,9 +177,40 @@ class Wyze:
                                     {"User-Agent": f"Wyze/{VER} (iPhone; iOS 17.7.2; Scale/3.00)",
                                      "appversion": VER, "env": "prod"}, self._payload(token))
         d = await self._auth(call)
-        return [{"mac": x["mac"].upper(), "name": x.get("nickname") or x["mac"], "model": x.get("product_model", "")}
-                for x in (d.get("data") or {}).get("device_list", [])
-                if x.get("mac") and x.get("product_type") in ("Camera", "Doorbell")]
+        out = []
+        for x in (d.get("data") or {}).get("device_list", []):
+            if x.get("mac") and x.get("product_type") in ("Camera", "Doorbell"):
+                p, mac = x.get("device_params") or {}, x["mac"].upper()
+                # The local protocol makes its key from `enr` and the MAC as Wyze writes it.
+                self.devices[mac] = {"ip": p.get("ip") or "", "uid": p.get("p2p_id") or "", "enr": x.get("enr") or "",
+                                     "mac": x["mac"], "dtls": bool(p.get("dtls"))}
+                out.append({"mac": mac, "name": x.get("nickname") or mac, "model": x.get("product_model", "")})
+        self.listed = time.time()
+        return out
+
+    async def device(self, mac):
+        """LAN data of one camera. Read again after 5 minutes, because the address can change."""
+        if mac not in self.devices or time.time() - self.listed > 300:
+            await self.cameras()
+        return self.devices.get(mac)
+
+    async def signaling(self, mac, model):
+        """Data for go2rtc's Wyze WebRTC source."""
+        async def call(token):
+            body = json.dumps({"device_list": [{"device_id": mac, "device_model": model, "provider": "webrtc",
+                                                "parameters": {"use_trickle": True}}], "nonce": int(time.time() * 1000)},
+                              sort_keys=True, separators=(",", ":"))
+            return await self._post(CLOUD + "/v4/camera/get_streams",
+                                    {"phoneid": self.phone, "User-Agent": f"wyze_ios_{VER}", "appinfo": f"wyze_ios_{VER}",
+                                     "appversion": VER, "access_token": token, "authorization": token, "appid": APP_ID,
+                                     "env": "prod", "signature2": sign(body, token, APP_SECRET)}, body)
+        p = ((await self._auth(call)).get("data") or [{}])[0].get("params") or {}
+        url = p.get("signaling_url")
+        if not url:
+            raise WyzeError(f"Wyze has no WebRTC stream for this camera ({model})")
+        return {"result": "ok", "cam": mac, "ClientId": self.phone, "signalingUrl": unquote(url) if "%25" in url else url,
+                "servers": [{"urls": i["url"], "username": i.get("username") or "", "credential": i.get("credential") or ""}
+                            for i in p.get("ice_servers") or [] if i.get("url")]}
 
     async def events(self, macs, since_ms):
         async def call(token):

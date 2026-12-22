@@ -1,19 +1,29 @@
 # Wyze Protect Bridge
 
-Shows Wyze Solar Cam Pan cameras (`ME_WCO3`) in UniFi Protect. The camera can sleep, so solar power is sufficient.
+Shows Wyze cameras in UniFi Protect. Made for the Solar Cam Pan (`ME_WCO3`), which can sleep on solar power. Other Wyze
+cameras and a virtual test camera also work with it.
 
 ## Status
 
-- Tested: the app, all modes, RTSP, ONVIF, motion flags, and camera IP addresses, with a **simulated** camera and Wyze cloud.
-- Not tested: a real camera and a real UniFi Protect. Wyze has no public API for this. Wyze can change it at any time.
+- Tested: the app, all modes, RTSP, ONVIF, motion flags, and camera IP addresses, with **simulated** cameras and a simulated Wyze cloud.
+- Not tested: real cameras and a real UniFi Protect. Wyze has no public API for this. Wyze can change it at any time.
 
 ## How it works
 
-`Camera → Wyze/Agora cloud → bridge → H.264 RTSP + ONVIF → Protect`
+`Camera → video path → bridge → H.264 RTSP + ONVIF → Protect`
 
 - Protect always gets a stream. The picture is **black** while the camera sleeps.
-- Video comes through the internet. This camera has no local stream.
+- The app selects the video path for each model. You can change it in the camera settings.
 - There is no audio.
+
+| Video path | Cameras |
+|---|---|
+| Local (LAN, go2rtc) | Cam v2, v3, v3 Pro, v4, Pan v2, Pan v3, Pan Pro, Floodlight, Outdoor, Doorbell v2. v1 and Pan v1 only if the firmware has DTLS |
+| Internet (WebRTC, go2rtc) | Bulb Cam, Doorbell Pro, Duo Cam Doorbell, Duo Cam Pan, OG Telephoto, Floodlight Pro, Floodlight v2, v4 with new firmware |
+| Internet (Agora) | Solar Cam Pan, Pan v4, OG (Wyze can require a subscription) |
+| None known | Battery Cam Pro, Window Cam |
+
+Pan/tilt works only for the Solar Cam Pan, the Pan v4 and the virtual camera.
 
 | Mode | Live video |
 |---|---|
@@ -38,6 +48,13 @@ The camera also wakes when you open live view in Protect, use pan/tilt, or push 
 To install the app on a phone or laptop, open it through HTTPS (for example, a reverse proxy), then select "Install".
 Do not open the app to the internet without a VPN or an HTTPS proxy.
 
+## Test with no camera
+
+1. Select **Add virtual camera**. A Wyze account is not necessary.
+2. Adopt it in Protect. It sleeps, wakes, turns, and sends motion as a real camera does.
+3. When you have the camera, open the virtual camera and use **Replace with a real camera**. The address stays the same, so
+   Protect keeps the camera. If the new camera has no pan/tilt, adopt it again to remove the controls from Protect.
+
 ## Add to Protect
 
 1. Update Protect to 7.1 or later. Older versions do not show motion from other cameras.
@@ -58,9 +75,12 @@ If you change the resolution or frame rate, remove the camera from Protect and a
 
 ## Can it work without the cloud?
 
-No. There is no known local video protocol for the Solar Cam Pan. Login, wake, motion while asleep, pan/tilt and video use
+Not for the Solar Cam Pan. There is no known local video protocol for it. Login, wake, motion while asleep, pan/tilt and video use
 the Wyze and Agora servers. If the internet stops, the picture in Protect is black. Recording, the app, and motion
 detection while live are local.
+
+Cameras on the **local** path send video on your LAN only. The app keeps their address and key, so video continues if the
+internet stops. Login and Wyze motion events use the cloud.
 
 ## Settings
 
@@ -78,9 +98,10 @@ Passwords and keys are in `/data/config.json` (mode 0600).
 
 ```sh
 pip install -r requirements.txt pytest
-MEDIAMTX=/path/to/mediamtx python -m pytest
+MEDIAMTX=/path/to/mediamtx GO2RTC=/path/to/go2rtc python -m pytest
 ```
 
-The image contains the Agora server SDK (its own license) and MediaMTX (MIT). Protocol data comes from
+The image contains the Agora server SDK (its own license) MediaMTX (MIT) and
+[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Protocol data comes from
 [wyzeapy](https://github.com/SecKatie/wyzeapy) and [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge).
 This project has no connection to Wyze or Ubiquiti.

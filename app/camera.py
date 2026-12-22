@@ -1,8 +1,11 @@
 """One camera: decides when it is live, runs the session, and reports motion."""
-import asyncio, logging, time
+import asyncio, logging, secrets, time
+from urllib.parse import urlencode
 
+from . import models
 from .config import HEIGHTS
 from .schedule import mode_live
+from .sources import Go2rtcSession, VirtualSession
 from .video import Output, Session
 from .wyze import WyzeError
 
@@ -11,6 +14,7 @@ ROTATE = 50 * 60          # the Agora token is good for 60 minutes: change over 
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
 OUTPUT_KEYS = ("height", "fps", "bitrate")
+WALK = 10                 # seconds that the person in the virtual camera walks
 
 
 class Viewers:
@@ -32,8 +36,11 @@ class Viewers:
 
 
 class Camera:
-    def __init__(self, cfg, c, wyze, rtsp):
+    def __init__(self, cfg, c, wyze, rtsp, signal_url=""):
         self.cfg, self.c, self.wyze, self.rtsp = cfg, c, wyze, rtsp
+        self.signal_url, self.signals = signal_url, {}      # one-time WebRTC data for go2rtc
+        self.path_no = self.path_fails = 0
+        self.walk_at, self.auto_at = 0, time.time()
         self.out = self.session = self.next = None
         self.motion_until = self.view_until = self.flag_until = self.cooldown = 0
         self.motion_since = self.retry_at = self.fails = 0
@@ -54,6 +61,8 @@ class Camera:
     # ---- triggers
     def motion(self, source):
         now = time.time()
+        if source == "wyze":
+            self.walk_at = self.auto_at = now
         self.flag_until = now + MOTION_FLAG
         if now >= self.cooldown or source == "wyze":
             if now >= self.motion_until:
@@ -83,6 +92,8 @@ class Camera:
 
     def ptz(self, action, params):
         """Send a pan/tilt command. If the camera sleeps, wake it and send the last command later."""
+        if not self.has_ptz:
+            return
         self.wake()
         msg = {"cmd": "run_action", "action": f"camera-position::{action}", "params": params}
         if self.session and self.session.first:
@@ -94,6 +105,57 @@ class Camera:
         self.tid = getattr(self, "tid", 0) % 65000 + 1
         self.out.motion.mute = time.time() + 4      # the turn is not motion
         self.session.send({**msg, "tid": self.tid, "ts": int(time.time() * 1000)})
+
+    # ---- video path
+    @property
+    def virtual(self):
+        return self.c["kind"] == "virtual"
+
+    @property
+    def path(self):
+        if self.virtual:
+            return "virtual"
+        p = models.paths(self.c["model"], self.c["path"])
+        return p[self.path_no % len(p)]
+
+    @property
+    def has_ptz(self):
+        return self.virtual or self.c["model"] in models.PTZ
+
+    def walking(self):
+        """Position of the person in the virtual camera, or None."""
+        s = self.session
+        t = time.time() - max(self.walk_at, (s.first or s.started) if s and self.walk_at > s.started - 30 else 0)
+        return t / WALK if 0 <= t < WALK else None
+
+    async def open(self):
+        w, h, frame, mac, model = self.out.w, self.out.h, self.out.frame, self.c["mac"], self.c["model"]
+        path = self.path
+        if path == "virtual":
+            return VirtualSession(self.c["name"], self.c["fps"], w, h, frame, self.walking)
+        if path == "lake":
+            return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"]}, w, h, frame)
+        if path == "webrtc":
+            data = await self.wyze.signaling(mac, model)
+            key = secrets.token_urlsafe(24)
+            self.signals = {key: data}
+            return Go2rtcSession(f"webrtc:{self.signal_url}/{self.c['id']}/{key}#format=wyze", w, h, frame)
+        lan = self.c["lan"]
+        try:
+            new = await self.wyze.device(mac)
+            if new and new != lan:                              # keep it, so local video works with no internet
+                lan = self.c["lan"] = new
+                self.cfg.save()
+        except WyzeError:
+            if not lan:
+                raise
+        if not (lan and lan["ip"] and lan["uid"] and lan["enr"]):
+            raise WyzeError("Wyze gave no local address for this camera. Is it online?")
+        if not lan["dtls"]:
+            raise WyzeError("The camera firmware has no DTLS, so local video is not possible. Update the firmware")
+        q = urlencode({"uid": lan["uid"], "enr": lan["enr"], "mac": lan["mac"], "model": model, "dtls": "true",
+                       "subtype": "sd" if self.c["source"] in ("360p", "SD") else "hd"})
+        return Go2rtcSession(f"wyze://{lan['ip']}?{q}", w, h, frame)
 
     # ---- state
     def want(self, now):
@@ -109,6 +171,8 @@ class Camera:
 
     async def tick(self):
         now = time.time()
+        if self.virtual and self.c["auto_motion"] and now - self.auto_at > self.c["auto_motion"] * 60:
+            self.motion("wyze")
         self.update_flag()
         day = time.strftime("%F")
         if day != self.live_day:
@@ -127,7 +191,7 @@ class Camera:
             self.stop()
             return
         if s and s.first and self.out.source is s:
-            self.error, self.fails = "", 0
+            self.error, self.fails, self.path_fails = "", 0, 0
             if self.ptz_cmd:
                 self._send_ptz(self.ptz_cmd)
                 self.ptz_cmd = None
@@ -139,17 +203,16 @@ class Camera:
             self.next = None
             self.retry_at = now + 60
             self.dispose(n)
-        if self.starting is None and self.wyze.ready and now >= self.retry_at:
-            if not self.session or (not self.next and now - self.session.started > ROTATE):
+        if self.starting is None and (self.virtual or self.wyze.ready) and now >= self.retry_at:
+            if not self.session or (self.path == "lake" and not self.next and now - self.session.started > ROTATE):
                 self.starting = asyncio.create_task(self.start())
 
     async def start(self):
+        out, c = self.out, self.c
         try:
-            info = await self.wyze.session(self.c["mac"], self.c["model"])
-            if self.want(time.time()) == "sleep" or not self.out.running:
-                return
-            info["resolution"] = self.c["source"]
-            s = Session(info, self.out.w, self.out.h, self.out.frame)
+            s = await self.open()
+            if self.want(time.time()) == "sleep" or self.out is not out or not out.running or self.source_changed(c):
+                return self.dispose(s)
             if self.session:
                 self.next = s
             else:
@@ -165,6 +228,9 @@ class Camera:
 
     def fail(self, msg):
         self.fails += 1
+        self.path_fails += 1
+        if self.path_fails % 2 == 0:            # another path can be possible for this model
+            self.path_no += 1
         self.error = msg
         self.retry_at = time.time() + min(120, 5 * 2 ** min(self.fails - 1, 5))
         log.warning("%s: %s", self.c["name"], msg)
@@ -180,8 +246,16 @@ class Camera:
             self.dispose(self.next)
             self.session = self.next = None
 
+    def source_changed(self, old):
+        keys = ("kind", "mac", "model", "path") + (() if self.path == "lake" else ("source",))
+        return any(old[k] != self.c[k] for k in keys)
+
     async def update(self, c):
         old, self.c = self.c, c
+        if self.source_changed(old):
+            self.stop()
+            self.path_no = self.path_fails = self.fails = self.retry_at = 0
+            self.error = ""
         if any(old[k] != c[k] for k in OUTPUT_KEYS):
             self.stop()
             await self.loop.run_in_executor(None, self.out.close)
@@ -199,4 +273,4 @@ class Camera:
         state = "live" if self.out.live else "sleep" if self.reason == "sleep" else "waking"
         return {"state": state, "reason": self.reason, "motion": self.flag, "error": self.error,
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
-                "readers": self.viewers.last}
+                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz}

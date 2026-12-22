@@ -1,0 +1,175 @@
+"""Video sources other than the Agora receiver: go2rtc (other Wyze cameras) and a virtual camera.
+
+They have the same interface as video.Session: started, first, dead, error, send(), close().
+"""
+import json, logging, os, re, socket, subprocess, tempfile, threading, time
+
+import numpy as np
+
+from .video import kill, read_exact, spawn
+
+log = logging.getLogger("sources")
+GO2RTC = os.environ.get("GO2RTC", "go2rtc")
+
+
+def clean_error(text):
+    """go2rtc can put the source URL in a message. The URL has the camera key, so remove it."""
+    return re.sub(r"\b\w+:(//|https?)\S+", "(source)", text)[:200]
+
+
+class Go2rtcSession:
+    """One go2rtc process for each session. Its only stream is this camera. ffmpeg decodes the stream."""
+
+    def __init__(self, source, w, h, on_frame):
+        self.source, self.w, self.h, self.on_frame = source, w, h, on_frame
+        self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
+        self.rx = self.dec = None
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def send(self, obj):
+        pass
+
+    def _spawn(self, name, cmd, **kw):
+        with self.lock:                         # do not start a process after close()
+            if self.dead:
+                raise OSError("closed")
+            p = spawn(cmd, **kw)
+            setattr(self, name, p)
+        return p
+
+    def _run(self):
+        path = ""
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            conf = {"api": {"listen": ""}, "webrtc": {"listen": ""}, "srtp": {"listen": ""},
+                    "rtsp": {"listen": f"127.0.0.1:{port}"}, "log": {"level": "warn", "format": "json"},
+                    "streams": {"cam": self.source}}
+            fd, path = tempfile.mkstemp(suffix=".yaml")      # mode 0600: it has the camera key
+            with os.fdopen(fd, "w") as f:
+                json.dump(conf, f)
+            self._spawn("rx", [GO2RTC, "-c", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            threading.Thread(target=self._log, args=(self.rx,), daemon=True).start()
+            self._wait_port(port)
+            vf = (f"scale={self.w}:{self.h}:force_original_aspect_ratio=decrease,"
+                  f"pad={self.w}:{self.h}:-1:-1,format=yuv420p")
+            dec = self._spawn("dec", ["ffmpeg", "-v", "error", "-threads", "2", "-rtsp_transport", "tcp", "-timeout", "40000000",
+                                      "-fflags", "nobuffer", "-i", f"rtsp://127.0.0.1:{port}/cam?video", "-an", "-vf", vf,
+                                      "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            size = self.w * self.h * 3 // 2
+            while f := read_exact(dec.stdout, size):
+                self.first = self.first or time.time()
+                self.on_frame(self, f)
+        except (OSError, ValueError) as e:
+            self.error = self.error or clean_error(str(e))
+        finally:
+            if path:
+                os.unlink(path)
+            self.dead = True
+
+    def _wait_port(self, port):
+        end = time.time() + 8
+        while time.time() < end and self.rx.poll() is None:
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise OSError("go2rtc did not start")
+
+    def _log(self, p):
+        try:
+            for raw in p.stdout:
+                line = raw.decode(errors="replace").strip()
+                try:
+                    d = json.loads(line)
+                    line = str(d.get("error") or d.get("message") or "")
+                except ValueError:
+                    pass
+                if line:
+                    self.error = clean_error(line)
+                    log.info("go2rtc: %s", self.error)
+        except (OSError, ValueError):
+            pass
+
+    def close(self):
+        with self.lock:
+            self.dead = True
+        kill(self.dec)
+        kill(self.rx)
+
+
+class VirtualSession:
+    """A drawn scene. It wakes, moves and turns as a real camera does. No account is necessary."""
+
+    WAKE = 2                                     # a real camera also needs time to wake
+
+    def __init__(self, name, fps, w, h, on_frame, walking):
+        self.name, self.fps, self.w, self.h, self.on_frame, self.walking = name, fps, w, h, on_frame, walking
+        self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
+        self.x, self.y, self.v = w // 4, h // 8, (0, 0)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def send(self, msg):
+        d = (msg.get("params") or {}).get("direction") if "move-position" in msg.get("action", "") else None
+        self.v = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}.get(d, (0, 0))
+
+    def _planes(self, im):
+        y, cb, cr = (np.array(p) for p in im.convert("YCbCr").split())
+        lim = lambda a: (16 + a.astype(np.uint16) * 219 // 255).astype(np.uint8)
+        return lim(y), cb[::2, ::2], cr[::2, ::2]
+
+    def _world(self):
+        from PIL import Image, ImageDraw
+        w, h = self.w * 3 // 2 // 4 * 4, self.h * 5 // 4 // 4 * 4
+        im = Image.new("RGB", (w, h), "#87b5d6")
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, h * .55, w, h], fill="#5d8a4c")
+        d.polygon([(w * .4, h), (w * .47, h * .55), (w * .53, h * .55), (w * .7, h)], fill="#8a8a86")
+        d.rectangle([w * .12, h * .33, w * .36, h * .62], fill="#b5673f")
+        d.polygon([(w * .1, h * .33), (w * .24, h * .18), (w * .38, h * .33)], fill="#6b3d2a")
+        d.rectangle([w * .22, h * .45, w * .27, h * .62], fill="#e8dcc0")
+        d.rectangle([w * .77, h * .42, w * .79, h * .62], fill="#5b4330")
+        d.ellipse([w * .71, h * .22, w * .85, h * .48], fill="#3c6b35")
+        return self._planes(im)
+
+    def _run(self):
+        from PIL import Image, ImageDraw, ImageFont
+        world, size = self._world(), max(14, self.h // 24)
+        font, label, text = ImageFont.load_default(size), None, ""
+        time.sleep(self.WAKE)
+        nxt = time.monotonic()
+        W, H = self.w, self.h
+        while not self.dead:
+            step = max(2, W // self.fps // 4)
+            self.x = min(max(self.x + self.v[0] * step, 0), world[0].shape[1] - W) // 2 * 2
+            self.y = min(max(self.y + self.v[1] * step, 0), world[0].shape[0] - H) // 2 * 2
+            x, y = self.x, self.y
+            Y = world[0][y:y + H, x:x + W].copy()
+            U, V = (p[y // 2:(y + H) // 2, x // 2:(x + W) // 2].copy() for p in world[1:])
+            p = self.walking()                    # 0 to 1 while a person walks through the picture
+            if p is not None:
+                fw, fh = W // 16 // 2 * 2, H // 3 // 2 * 2
+                fx, fy = int(p * (W - fw)) // 2 * 2, H // 2 // 2 * 2
+                Y[fy:fy + fh, fx + fw // 4:fx + fw * 3 // 4] = 40
+                Y[fy - fw // 2:fy, fx + fw // 4:fx + fw * 3 // 4] = 170
+                U[fy // 2:(fy + fh) // 2, (fx + fw // 4) // 2:(fx + fw * 3 // 4) // 2] = 150
+            now = time.strftime(f"VIRTUAL  {self.name}  %H:%M:%S")
+            if now != text:
+                text = now
+                im = Image.new("L", (min(W, int(font.getlength(now)) + size), size * 3 // 2 // 2 * 2), 16)
+                ImageDraw.Draw(im).text((size // 2, 0), now, fill=235, font=font)
+                label = np.array(im)
+            lh, lw = label.shape
+            Y[:lh, :lw] = label
+            U[:lh // 2, :lw // 2] = V[:lh // 2, :lw // 2] = 128
+            self.first = self.first or time.time()
+            self.on_frame(self, Y.tobytes() + U.tobytes() + V.tobytes())
+            nxt = max(nxt + 1 / self.fps, time.monotonic() - 1)
+            time.sleep(max(0, nxt - time.monotonic()))
+
+    def close(self):
+        self.dead = True
