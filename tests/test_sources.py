@@ -43,6 +43,7 @@ def test_sources(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "PORT", 18910)
     monkeypatch.setattr(main, "RTSP", 18554)
     monkeypatch.setattr(main, "API", 19997)
+    monkeypatch.setattr(main, "ONVIF", 18950)
     monkeypatch.setattr(sources, "GO2RTC", G2R)
     for n in ("AUTH", "APP", "CLOUD", "WEB"):
         monkeypatch.setattr(wyze, n, "http://127.0.0.1:18913")
@@ -85,10 +86,10 @@ async def flow(main, sources, cfg):
                 return (await cam(v))["status"]["state"] == want
             await until(lambda: ok(cam, v), 15, "stream")
             assert await luma(url) < 17
-            sub = (await onvif(8081, "<CreatePullPointSubscription/>", "event_service")).split("/onvif/")[1].split("<")[0]
-            await onvif(8081, "<PullMessages/>", sub)
+            sub = (await onvif(18950, "<CreatePullPointSubscription/>", "event_service")).split("/onvif/")[1].split("<")[0]
+            await onvif(18950, "<PullMessages/>", sub)
             await call("POST", f"cameras/{v}/test-motion")
-            assert 'Name="IsMotion" Value="true"' in await onvif(8081, "<PullMessages><Timeout>PT5S</Timeout></PullMessages>", sub)
+            assert 'Name="IsMotion" Value="true"' in await onvif(18950, "<PullMessages><Timeout>PT5S</Timeout></PullMessages>", sub)
             await until(lambda: state("live"), 10, "virtual live")
             assert await luma(url) > 60
             m = runner.app["m"].cams[v]
@@ -99,7 +100,7 @@ async def flow(main, sources, cfg):
             assert m.session.x > x
             await call("PUT", f"cameras/{v}", {"sensitivity": 0})
             await call("POST", f"cameras/{v}/sleep")
-            assert "PTZConfiguration" in await onvif(8081, "<GetProfiles/>", "media_service")
+            assert "PTZConfiguration" in await onvif(18950, "<GetProfiles/>", "media_service")
             m.c["auto_motion"], m.auto_at = 1, 0                        # automatic motion
             await until(lambda: state("live"), 10, "automatic motion")
             m.c["auto_motion"] = 0
@@ -114,7 +115,7 @@ async def flow(main, sources, cfg):
             await call("POST", "cameras", {"mac": V3}, 400)
             c = await cam(v)
             assert (c["kind"], c["vmac"], c["name"]) == ("wyze", vmac, "Porch") and "lan" not in c and "ENRSECRET" not in str(c)
-            assert "PTZConfiguration" not in await onvif(8081, "<GetProfiles/>", "media_service")
+            assert "PTZConfiguration" not in await onvif(18950, "<GetProfiles/>", "media_service")
             real, urls = sources.Go2rtcSession, []
 
             def spy(u, *a):                                             # the cloud data is good: play a test stream in its place

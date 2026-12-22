@@ -57,7 +57,7 @@ function gate() {
 }
 
 const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
-const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', virtual: 'Virtual'};
+const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', blink: 'Internet (Blink)', virtual: 'Virtual'};
 function badges(c) {
   const s = c.status;
   if (!s) return [el('span.tag.sleep', {}, 'Off')];
@@ -70,9 +70,11 @@ function info(c) {
     s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
     s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}`)];
 }
+const accounts = () => S.account.ready || S.blink.ready;
 const shot = c => el('img.shot', {alt: 'Picture from ' + c.name, src: c.status ? `/api/cameras/${c.id}/frame.jpg?${Date.now()}` : '/black.svg'});
 function cams() {
-  if (S.account.error) main.append(el('p.err', {}, S.account.error));
+  if (S.account.error) main.append(el('p.err', {}, 'Wyze: ' + S.account.error));
+  if (S.blink.error) main.append(el('p.err', {}, 'Blink: ' + S.blink.error));
   const g = el('div.grid'), parts = {};
   for (const c of S.cameras) {
     const p = parts[c.id] = {b: el('div.row', {}, badges(c)), i: el('div', {}, info(c)), img: shot(c)};
@@ -84,12 +86,12 @@ function cams() {
   const vip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for the virtual camera'});
   box.append(el('div.win', {}, el('div', {}, 'Virtual camera ', el('span.muted', {}, 'for tests. You can replace it with a real camera later')),
     el('div.row', {}, !S.shared && vip, btn('Add virtual camera', async () => {
-      const r = await api('cameras', 'POST', {virtual: true, ip: vip.value}); await go('cam', r.id); }, S.account.ready ? '' : 'pri'))));
-  if (!S.account.ready) box.append(el('div.win', {}, el('div', {}, 'Wyze cameras'), el('div.row', {}, btn('Connect your Wyze account', () => go('set')))));
-  else box.append(btn('Find Wyze cameras', async () => {
+      const r = await api('cameras', 'POST', {virtual: true, ip: vip.value}); await go('cam', r.id); }, accounts() ? '' : 'pri'))));
+  if (!accounts()) box.append(el('div.win', {}, el('div', {}, 'Wyze and Blink cameras'), el('div.row', {}, btn('Connect an account', () => go('set')))));
+  else box.append(btn('Find cameras', async () => {
     const list = await api('discover');
     box.querySelectorAll('.found').forEach(x => x.remove());
-    if (!list.length) toast('No cameras in this account');
+    if (!list.length) toast('No cameras in your accounts');
     for (const f of list) {
       const ip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for ' + f.name});
       box.append(el('div.win.found', {}, el('div', {}, f.name, ' ', el('span.muted', {}, `${f.model_name} · ${PATH[f.paths[0]]}`)), f.note && el('p.warn', {}, f.note),
@@ -141,13 +143,13 @@ function cam() {
   function real() {
     const r = el('div.card', {}, el('h2', {}, 'Replace with a real camera'),
       el('p.muted', {}, 'The address and the settings stay the same. Thus, Protect keeps this camera.'));
-    r.append(S.account.ready ? btn('Find Wyze cameras', async () => {
+    r.append(accounts() ? btn('Find cameras', async () => {
       const list = (await api('discover')).filter(f => !f.added);
       r.querySelectorAll('.win').forEach(x => x.remove());
-      if (!list.length) toast('No more cameras in this account');
+      if (!list.length) toast('No more cameras in your accounts');
       for (const f of list) r.append(el('div.win', {}, el('div', {}, f.name, ' ', el('span.muted', {}, f.model_name)), f.note && el('p.warn', {}, f.note),
         btn('Use this camera', async () => { await api(`cameras/${c.id}/connect`, 'POST', {mac: f.mac}); await go('cam', c.id); }, 'pri', 'Connected')));
-    }) : btn('Connect your Wyze account', () => go('set')));
+    }) : btn('Connect an account', () => go('set')));
     return r;
   }
   function form() {
@@ -171,13 +173,14 @@ function cam() {
       f.append(btn('Add a time', () => { e.windows.push({days: [0, 1, 2, 3, 4, 5, 6], start: '08:00', end: '09:00'}); again(); }));
     }
     if (c.model === 'ME_WCO3' && (e.mode === 'always' || e.mode === 'daynight')) f.append(el('p.warn', {}, 'Nonstop video uses more power than the small solar panel makes. Plug the camera in.'));
+    if (c.kind === 'blink') f.append(el('p.warn', {}, 'Blink ends each live view after some minutes. The app then opens a new one. Much live video empties the batteries quickly.'));
     f.append(check('Wake when I open live view in Protect', e.wake_on_view, set('wake_on_view')),
       el('h3', {}, 'Motion'), el('div.two', {}, field('Stay live after motion (s)', {type: 'number', min: 10, max: 600, value: e.hold, oninput: set('hold', 1)}),
         field('Longest clip (s)', {type: 'number', min: 30, max: 3600, value: e.max_clip, oninput: set('max_clip', 1)})),
       field('Sensitivity while live (0 = off)', {type: 'range', min: 0, max: 100, value: e.sensitivity, oninput: set('sensitivity', 1)}),
       c.kind !== 'virtual' ? '' : field('Automatic motion: each … minutes (0 = off)', {type: 'number', min: 0, max: 1440, value: e.auto_motion, oninput: set('auto_motion', 1)}),
-      el('h3', {}, 'Quality'), c.kind === 'virtual' ? '' : pick('Video path', e.path, ['auto', 'local', 'webrtc', 'lake'].map(x => [x, PATH[x]]), set('path')),
-      c.kind === 'virtual' ? '' : pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
+      el('h3', {}, 'Quality'), c.kind !== 'wyze' ? '' : pick('Video path', e.path, ['auto', 'local', 'webrtc', 'lake'].map(x => [x, PATH[x]]), set('path')),
+      c.kind !== 'wyze' ? '' : pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
         pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
@@ -201,6 +204,15 @@ function settings() {
     field('Authenticator secret (only for 2-step login)', {name: 'totp', type: 'password', autocomplete: 'new-password', placeholder: a.totp ? 'Saved' : ''}),
     el('p.muted', {}, 'Get the API key at ', el('a', {href: 'https://developer-api-console.wyze.com/#/apikey/view', target: '_blank', rel: 'noopener', style: 'color:inherit'}, 'the Wyze developer console'), '.'),
     el('button.pri', {}, 'Test and save')));
+  const b = S.blink;
+  g.append(el('form.card', {onsubmit: async ev => { ev.preventDefault(); const F = ev.target, d = Object.fromEntries(new FormData(F)); let r;
+    if (await act(F.querySelector('.pri'), async () => { r = await api(b.code ? 'blink/code' : 'blink', 'PUT', d); })) { toast(r.code ? 'Blink sent you a code' : 'Blink account connected'); go('set'); } }},
+    el('h2', {}, 'Blink account'), b.error && el('p.err', {}, b.error), b.ready && el('p.muted', {}, 'Connected: ' + b.email),
+    b.code ? field('Code from Blink (text message or email)', {name: 'code', inputMode: 'numeric', required: true, autocomplete: 'one-time-code'})
+      : [field('Email', {name: 'email', type: 'email', value: b.email, required: true, autocomplete: 'off'}),
+        field('Password', {name: 'password', type: 'password', required: true, autocomplete: 'new-password'}, 'The app keeps a login token, not the password.')],
+    el('div.row', {}, el('button.pri', {}, b.code ? 'Send code' : b.ready ? 'Log in again' : 'Log in'),
+      b.code && btn('Start again', async () => { await api('blink/cancel', 'PUT', {}); await go('set'); }))));
   const lat = el('input', {name: 'latitude', value: s.latitude ?? '', inputMode: 'decimal'}), lon = el('input', {name: 'longitude', value: s.longitude ?? '', inputMode: 'decimal'});
   const tz = el('input', {name: 'timezone', value: s.timezone, required: true});
   g.append(el('div.card', {}, el('h2', {}, 'Add to UniFi Protect'),

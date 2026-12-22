@@ -12,6 +12,7 @@ DEFAULTS = {
     "admin": None,
     "secret": "",
     "wyze": {"email": "", "password": "", "api_id": "", "api_key": "", "totp": ""},
+    "blink": {"email": "", "login": {}},
     "timezone": os.environ.get("TZ") or "UTC",
     "latitude": None,
     "longitude": None,

@@ -117,3 +117,27 @@ def test_models():
 def test_no_key_in_error():
     e = clean_error("dial wyze://1.2.3.4?uid=U&enr=SECRET: timeout, webrtc:http://127.0.0.1:1/internal/KEY#format=wyze x")
     assert "SECRET" not in e and "KEY" not in e and "timeout" in e
+
+
+def test_blink_token(monkeypatch):
+    """An old token is renewed and saved. A failure never tries a password login."""
+    import asyncio
+    from app import blink
+    replies = [{"access_token": "T2", "refresh_token": "R2", "expires_in": 9999}, None]
+
+    async def renew(auth, token, hw):
+        return replies.pop(0)
+    monkeypatch.setattr(blink.api, "oauth_refresh_token", renew)
+    saved = []
+
+    async def go():
+        conf = {"email": "a", "login": {"refresh_token": "R", "host": "h", "region_id": "u1", "account_id": 1, "expiration_date": 5}}
+        b = blink.Blink(conf, lambda: saved.append(dict(conf["login"])))
+        await b._ready()
+        await b._ready()                                     # the token is good: no second renewal
+        assert len(replies) == 1 and saved[0]["refresh_token"] == "R2" and "password" not in saved[0]
+        b.api.auth.expiration_date = 0
+        with pytest.raises(blink.BlinkError):
+            await b._ready()
+        await b.close()
+    asyncio.run(go())

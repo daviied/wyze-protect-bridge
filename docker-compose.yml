@@ -30,7 +30,7 @@ services:
       title:
         en_us: Wyze Protect Bridge
       description:
-        en_us: Shows Wyze cameras in UniFi Protect.
+        en_us: Shows Wyze and Blink cameras in UniFi Protect.
       port_map: "8480"
 networks:
   default: {}

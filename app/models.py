@@ -34,6 +34,11 @@ def paths(model, choice="auto"):
     return MODELS[model][1] if model in MODELS else PATHS     # unknown model: try each one
 
 
-def info(model):
+BLINK = {"owl": "Mini", "hawk": "Mini 2", "lotus": "Doorbell", "doorbell": "Doorbell", "mini": "Mini"}
+
+
+def info(model, kind="wyze"):
+    if kind == "blink":
+        return {"model_name": "Blink " + BLINK.get(model, model), "paths": ["blink"], "note": ""}
     note = NOTES.get(model) or ("" if model in MODELS else "Unknown model. The app tries each video path")
     return {"model_name": MODELS.get(model, (model,))[0], "paths": list(paths(model)), "note": note}

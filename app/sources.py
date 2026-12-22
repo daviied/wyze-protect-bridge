@@ -1,8 +1,8 @@
-"""Video sources other than the Agora receiver: go2rtc (other Wyze cameras) and a virtual camera.
+"""Video sources other than the Agora receiver: go2rtc (other Wyze cameras), Blink, and a virtual camera.
 
 They have the same interface as video.Session: started, first, dead, error, send(), close().
 """
-import json, logging, os, re, socket, subprocess, tempfile, threading, time
+import asyncio, json, logging, os, queue, re, socket, subprocess, tempfile, threading, time
 
 import numpy as np
 
@@ -17,14 +17,17 @@ def clean_error(text):
     return re.sub(r"\b\w+:(//|https?)\S+", "(source)", text)[:200]
 
 
-class Go2rtcSession:
-    """One go2rtc process for each session. Its only stream is this camera. ffmpeg decodes the stream."""
+class Decoded:
+    """A session whose video comes from ffmpeg."""
 
     def __init__(self, source, w, h, on_frame):
         self.source, self.w, self.h, self.on_frame = source, w, h, on_frame
         self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
         self.rx = self.dec = None
         self.lock = threading.Lock()
+        self.begin()
+
+    def begin(self):
         threading.Thread(target=self._run, daemon=True).start()
 
     def send(self, obj):
@@ -37,6 +40,28 @@ class Go2rtcSession:
             p = spawn(cmd, **kw)
             setattr(self, name, p)
         return p
+
+    def _decode(self, *args, stdin=subprocess.DEVNULL):
+        vf = (f"scale={self.w}:{self.h}:force_original_aspect_ratio=decrease,"
+              f"pad={self.w}:{self.h}:-1:-1,format=yuv420p")
+        return self._spawn("dec", ["ffmpeg", "-v", "error", "-threads", "2", *args, "-an", "-vf", vf, "-fps_mode", "passthrough",
+                                   "-f", "rawvideo", "-"], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def _frames(self, dec):
+        size = self.w * self.h * 3 // 2
+        while f := read_exact(dec.stdout, size):
+            self.first = self.first or time.time()
+            self.on_frame(self, f)
+
+    def close(self):
+        with self.lock:
+            self.dead = True
+        kill(self.dec)
+        kill(self.rx)
+
+
+class Go2rtcSession(Decoded):
+    """One go2rtc process for each session. Its only stream is this camera."""
 
     def _run(self):
         path = ""
@@ -53,16 +78,8 @@ class Go2rtcSession:
             self._spawn("rx", [GO2RTC, "-c", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             threading.Thread(target=self._log, args=(self.rx,), daemon=True).start()
             self._wait_port(port)
-            vf = (f"scale={self.w}:{self.h}:force_original_aspect_ratio=decrease,"
-                  f"pad={self.w}:{self.h}:-1:-1,format=yuv420p")
-            dec = self._spawn("dec", ["ffmpeg", "-v", "error", "-threads", "2", "-rtsp_transport", "tcp", "-timeout", "40000000",
-                                      "-fflags", "nobuffer", "-i", f"rtsp://127.0.0.1:{port}/cam?video", "-an", "-vf", vf,
-                                      "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            size = self.w * self.h * 3 // 2
-            while f := read_exact(dec.stdout, size):
-                self.first = self.first or time.time()
-                self.on_frame(self, f)
+            self._frames(self._decode("-rtsp_transport", "tcp", "-timeout", "40000000", "-fflags", "nobuffer",
+                                      "-i", f"rtsp://127.0.0.1:{port}/cam?video"))
         except (OSError, ValueError) as e:
             self.error = self.error or clean_error(str(e))
         finally:
@@ -95,11 +112,53 @@ class Go2rtcSession:
         except (OSError, ValueError):
             pass
 
-    def close(self):
-        with self.lock:
+
+class BlinkSession(Decoded):
+    """`source` is a blinkpy live stream. It gives MPEG-TS data on the event loop."""
+
+    def begin(self):
+        self.loop, self.q = asyncio.get_running_loop(), queue.Queue(400)
+        self.task = asyncio.create_task(self._read())
+        threading.Thread(target=self._run, daemon=True).start()
+
+    async def _read(self):
+        try:
+            async for data in self.source.iter_mpegts():
+                self.q.put_nowait(data)
+        except queue.Full:
+            self.error = "The computer is too slow to decode the video"
+        except (OSError, ValueError, asyncio.TimeoutError) as e:
+            self.error = f"Blink stream: {type(e).__name__}"
+        finally:
             self.dead = True
-        kill(self.dec)
-        kill(self.rx)
+            self.loop.run_in_executor(None, self.close)
+
+    def _write(self, dec):
+        try:
+            while not self.dead or not self.q.empty():
+                try:
+                    dec.stdin.write(self.q.get(timeout=1))
+                except queue.Empty:
+                    pass
+        except (OSError, ValueError):
+            pass
+
+    def _run(self):
+        try:
+            dec = self._decode("-probesize", "500000", "-analyzeduration", "500000", "-fflags", "nobuffer", "-f", "mpegts", "-i", "-",
+                               stdin=subprocess.PIPE)
+            threading.Thread(target=self._write, args=(dec,), daemon=True).start()
+            self._frames(dec)
+        except (OSError, ValueError):
+            pass
+        self.dead = True
+
+    def close(self):
+        try:
+            self.loop.call_soon_threadsafe(self.task.cancel)   # this also tells Blink that the live view ended
+        except RuntimeError:                                   # the app stops
+            pass
+        super().close()
 
 
 class VirtualSession:

@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from . import models
 from .config import HEIGHTS
 from .schedule import mode_live
-from .sources import Go2rtcSession, VirtualSession
+from .sources import BlinkSession, Go2rtcSession, VirtualSession
 from .video import Output, Session
 from .wyze import WyzeError
 
@@ -36,8 +36,9 @@ class Viewers:
 
 
 class Camera:
-    def __init__(self, cfg, c, wyze, rtsp, signal_url=""):
-        self.cfg, self.c, self.wyze, self.rtsp = cfg, c, wyze, rtsp
+    def __init__(self, cfg, c, wyze, rtsp, signal_url="", blink=None):
+        self.cfg, self.c, self.wyze, self.rtsp, self.blink = cfg, c, wyze, rtsp, blink
+        self.span = (0, 0)                                  # last live session
         self.signal_url, self.signals = signal_url, {}      # one-time WebRTC data for go2rtc
         self.path_no = self.path_fails = 0
         self.walk_at, self.auto_at = 0, time.time()
@@ -113,14 +114,22 @@ class Camera:
 
     @property
     def path(self):
-        if self.virtual:
-            return "virtual"
+        if self.c["kind"] != "wyze":
+            return self.c["kind"]
         p = models.paths(self.c["model"], self.c["path"])
         return p[self.path_no % len(p)]
 
     @property
     def has_ptz(self):
         return self.virtual or self.c["model"] in models.PTZ
+
+    @property
+    def ready(self):
+        return self.virtual or (self.blink if self.c["kind"] == "blink" else self.wyze).ready
+
+    def was_live(self, t):
+        """Blink can save a live view as a clip. Such a clip must not start the camera again."""
+        return bool(self.session) and t >= self.session.started - 5 or self.span[0] - 5 <= t <= self.span[1] + 5
 
     def walking(self):
         """Position of the person in the virtual camera, or None."""
@@ -133,6 +142,8 @@ class Camera:
         path = self.path
         if path == "virtual":
             return VirtualSession(self.c["name"], self.c["fps"], w, h, frame, self.walking)
+        if path == "blink":
+            return BlinkSession(await self.blink.stream(mac), w, h, frame)
         if path == "lake":
             return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"]}, w, h, frame)
         if path == "webrtc":
@@ -186,6 +197,8 @@ class Camera:
             self.ptz_cmd = None
             return self.stop()
         s, n = self.session, self.next
+        if s and s.dead and s.first and time.time() - s.first > 20:      # normal end: some cameras limit the time
+            return self.stop()
         if s and (s.dead or (not s.first and now - s.started > FIRST_FRAME) or (s.first and self.out.source is s and now - self.out.t > 15)):
             self.fail(s.error or "No video from the camera")
             self.stop()
@@ -203,7 +216,7 @@ class Camera:
             self.next = None
             self.retry_at = now + 60
             self.dispose(n)
-        if self.starting is None and (self.virtual or self.wyze.ready) and now >= self.retry_at:
+        if self.starting is None and self.ready and now >= self.retry_at:
             if not self.session or (self.path == "lake" and not self.next and now - self.session.started > ROTATE):
                 self.starting = asyncio.create_task(self.start())
 
@@ -242,6 +255,8 @@ class Camera:
     def stop(self):
         if self.session or self.next:
             self.out.select(None, 0)
+            if self.session:
+                self.span = (self.session.started, time.time())
             self.dispose(self.session)
             self.dispose(self.next)
             self.session = self.next = None

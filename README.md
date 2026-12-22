@@ -1,6 +1,6 @@
 # Wyze Protect Bridge
 
-Shows Wyze cameras in UniFi Protect. Made for the Solar Cam Pan (`ME_WCO3`), which can sleep on solar power. Other Wyze
+Shows Wyze and Blink cameras in UniFi Protect. Made for the Solar Cam Pan (`ME_WCO3`), which can sleep on solar power. Other Wyze
 cameras and a virtual test camera also work with it.
 
 ## Status
@@ -21,6 +21,7 @@ cameras and a virtual test camera also work with it.
 | Local (LAN, go2rtc) | Cam v2, v3, v3 Pro, v4, Pan v2, Pan v3, Pan Pro, Floodlight, Outdoor, Doorbell v2. v1 and Pan v1 only if the firmware has DTLS |
 | Internet (WebRTC, go2rtc) | Bulb Cam, Doorbell Pro, Duo Cam Doorbell, Duo Cam Pan, OG Telephoto, Floodlight Pro, Floodlight v2, v4 with new firmware |
 | Internet (Agora) | Solar Cam Pan, Pan v4, OG (Wyze can require a subscription) |
+| Internet (Blink) | Blink cameras, Minis and doorbells. Old models with `rtsps` streams do not work |
 | None known | Battery Cam Pro, Window Cam |
 
 Pan/tilt works only for the Solar Cam Pan, the Pan v4 and the virtual camera.
@@ -42,11 +43,23 @@ The camera also wakes when you open live view in Protect, use pan/tilt, or push 
 4. Paste the file into CasaOS (App Store → Custom Install → Import), or run `docker compose up -d`.
 5. If the image is private, first run `docker login ghcr.io` with a GitHub token that has `read:packages`.
    As an alternative, make the package public (GitHub → Packages → Package settings).
-6. Open `http://SERVER:8480`. Make a password. Add the Wyze account.
+6. Open `http://SERVER:8480`. Make a password. Add the Wyze or Blink account.
 7. Add each camera. Give each one a free IP address that your router does not give to other devices.
 
 To install the app on a phone or laptop, open it through HTTPS (for example, a reverse proxy), then select "Install".
 Do not open the app to the internet without a VPN or an HTTPS proxy.
+
+## Blink
+
+1. Log in at **Settings → Blink account**. Blink sends a code. Type it in the app. The app keeps a token, not the password.
+2. Add the cameras. They use the same modes as the Wyze cameras.
+
+- **Motion comes late.** Blink shows an event to other apps only after it saved the clip. The app looks for clips each 10
+  seconds, or 30 seconds for USB storage. Thus the start of the motion is not in Protect.
+- Motion needs a Blink subscription, or a Sync Module with USB storage. The camera must be armed in Blink.
+- Blink ends a live view after some minutes. The app then opens a new one, with a short black gap.
+- Live video empties AA batteries quickly. Use **Motion only**.
+- There is no pan/tilt. Video always goes through the Blink servers.
 
 ## Test with no camera
 
@@ -102,6 +115,6 @@ MEDIAMTX=/path/to/mediamtx GO2RTC=/path/to/go2rtc python -m pytest
 ```
 
 The image contains the Agora server SDK (its own license) MediaMTX (MIT) and
-[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Protocol data comes from
+[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Blink support uses [blinkpy](https://github.com/fronzbot/blinkpy) (MIT). Protocol data comes from
 [wyzeapy](https://github.com/SecKatie/wyzeapy) and [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge).
-This project has no connection to Wyze or Ubiquiti.
+This project has no connection to Wyze, Blink or Ubiquiti.

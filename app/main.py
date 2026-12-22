@@ -6,6 +6,7 @@ import aiohttp
 from aiohttp import web
 
 from . import lan, models
+from .blink import Blink, BlinkError
 from .camera import Camera
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
 from .onvif import Device, Discovery
@@ -17,6 +18,7 @@ log = logging.getLogger("bridge")
 PORT = int(os.environ.get("PORT", 8080))
 RTSP = int(os.environ.get("RTSP_PORT", 8554))
 API = int(os.environ.get("MEDIAMTX_API_PORT", 9997))
+ONVIF = int(os.environ.get("ONVIF_PORT", 8081))
 SHARED = os.environ.get("NET_MODE") == "shared"          # no camera IPs: ONVIF on ports 8081, 8082, ...
 HOST_IP = os.environ.get("HOST_IP", "127.0.0.1")
 GATEWAY = os.environ.get("LAN_GATEWAY", "")
@@ -28,6 +30,8 @@ class Manager:
     def __init__(self, cfg):
         self.cfg, self.cams, self.devs, self.net_error = cfg, {}, {}, {}
         self.wyze = Wyze(cfg["wyze"])
+        self.blink = Blink(cfg["blink"], cfg.save)
+        self.blink_new = None                  # a login that waits for its code
         self.lock = asyncio.Lock()
         self.pub = secrets.token_hex(16)
         self.mtx = None
@@ -46,7 +50,7 @@ class Manager:
                 {"user": o["user"], "pass": o["password"], "ips": [], "permissions": [{"action": "read"}]}],
             "paths": {"all_others": {}},
         }
-        path = "/tmp/mediamtx.yml"
+        path = f"/tmp/mediamtx-{RTSP}.yml"
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(conf, f)                              # JSON is valid YAML
@@ -81,7 +85,7 @@ class Manager:
                 return await self._remove(cid)
             if not cam:
                 cam = self.cams[cid] = Camera(self.cfg, c, self.wyze, f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
-                                             f"http://127.0.0.1:{PORT}/internal/signal")
+                                             f"http://127.0.0.1:{PORT}/internal/signal", self.blink)
             else:
                 await cam.update(c)
             dev = self.devs.get(cid)
@@ -96,7 +100,7 @@ class Manager:
         try:
             if SHARED:
                 used = {d.port for d, _, _ in self.devs.values()}
-                port = next(p for p in range(8081, 8200) if p not in used)
+                port = next(p for p in range(ONVIF, ONVIF + 100) if p not in used)
                 dev, ifname, bind = Device(cam, self.cfg, HOST_IP, port, RTSP), None, "0.0.0.0"
             else:
                 if not c["ip"]:
@@ -145,7 +149,7 @@ class Manager:
         since = int(time.time() * 1000)
         while True:
             await asyncio.sleep(4)
-            by_mac = {c.c["mac"]: c for c in self.cams.values() if not c.virtual}
+            by_mac = {c.c["mac"]: c for c in self.cams.values() if c.c["kind"] == "wyze"}
             if not (by_mac and self.wyze.ready):
                 continue
             try:
@@ -167,6 +171,43 @@ class Manager:
                 self.seen[e["id"]] = time.time()
             self.seen = {k: t for k, t in self.seen.items() if time.time() - t < 600}
 
+    async def poll_blink(self):
+        """Blink has no push for other apps. A clip is in the list only after Blink saved it, so motion comes late."""
+        begin, seen, n, late = time.time(), set(), 0, 0
+        while True:
+            await asyncio.sleep(10)
+            cams = {c.c["mac"]: c for c in self.cams.values() if c.c["kind"] == "blink"}
+            if not (cams and self.blink.ready):
+                continue
+            try:
+                if time.time() - self.blink.listed > 3600:
+                    await self.blink.cameras()
+                events = await self.blink.events(max(begin, time.time() - 600))
+                if n % 3 == 0:
+                    events += await self.blink.local_events()
+                n, self.blink.error, late = n + 1, "", 0
+            except Exception as e:                              # an API change must not stop the app
+                if not isinstance(e, BlinkError):
+                    log.exception("Blink poll")
+                self.blink.error = str(e) or type(e).__name__
+                late = min(late + 30, 300)
+                await asyncio.sleep(late)
+                continue
+            for e in events:
+                cam = cams.get(e["mac"])
+                if cam and e["id"] not in seen and e["ts"] > max(begin, time.time() - 300) and not cam.was_live(e["ts"]):
+                    log.info("%s: Blink motion clip", cam.c["name"])
+                    cam.motion("wyze")
+                seen.add(e["id"])
+
+    async def set_blink(self, new):
+        old, self.blink, self.blink_new = self.blink, new, None
+        self.cfg["blink"], new.save = new.conf, self.cfg.save
+        self.cfg.save()
+        for c in self.cams.values():
+            c.blink, c.retry_at = new, 0
+        await old.close()
+
     async def set_account(self):
         await self.wyze.close()
         self.wyze = Wyze(self.cfg["wyze"])
@@ -177,6 +218,9 @@ class Manager:
         for cid in list(self.cams):
             await self.remove(cid)
         await self.wyze.close()
+        await self.blink.close()
+        if self.blink_new:
+            await self.blink_new.close()
         if self.mtx and self.mtx.returncode is None:
             self.mtx.terminate()
 
@@ -266,11 +310,12 @@ async def state(req):
     cams = []
     for c in cfg["cameras"]:
         dev = m.devs.get(c["id"])
-        cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "", "net_error": m.net_error.get(c["id"], ""),
+        cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
     return web.json_response({
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
                     "error": m.wyze.error or m.poll_error},
+        "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
         "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"]},
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
@@ -295,6 +340,44 @@ async def account(req):
     return web.json_response({"ok": True})
 
 
+@routes.put("/api/blink")
+async def blink_login(req):
+    m, d = req.app["m"], await req.json()
+    if m.blink_new:
+        await m.blink_new.close()
+        m.blink_new = None
+    new = Blink({"email": str(d["email"]).strip(), "login": {}})
+    try:
+        done = await new.login(new.conf["email"], str(d["password"]))
+    except BaseException:
+        await new.close()
+        raise
+    if done:
+        await m.set_blink(new)
+    else:
+        m.blink_new = new
+    return web.json_response({"code": not done})
+
+
+@routes.put("/api/blink/cancel")
+async def blink_cancel(req):
+    m = req.app["m"]
+    if m.blink_new:
+        await m.blink_new.close()
+        m.blink_new = None
+    return web.json_response({"ok": True})
+
+
+@routes.put("/api/blink/code")
+async def blink_code(req):
+    m, d = req.app["m"], await req.json()
+    if not m.blink_new:
+        raise ValueError("Log in to Blink first")
+    await m.blink_new.code(str(d["code"]).strip())
+    await m.set_blink(m.blink_new)
+    return web.json_response({"ok": True})
+
+
 @routes.put("/api/settings")
 async def settings(req):
     cfg, d = req.app["cfg"], await req.json()
@@ -312,9 +395,25 @@ async def settings(req):
 
 @routes.get("/api/discover")
 async def discover(req):
-    cfg = req.app["cfg"]
-    have = {c["mac"] for c in cfg["cameras"]}
-    return web.json_response([{**c, **models.info(c["model"]), "added": c["mac"] in have} for c in await req.app["m"].wyze.cameras()])
+    have = {c["mac"] for c in req.app["cfg"]["cameras"]}
+    return web.json_response([{**c, **models.info(c["model"], c["kind"]), "added": c["mac"] in have}
+                              for c in await all_cameras(req.app["m"])])
+
+
+async def all_cameras(m):
+    """Cameras of each connected account. One account with an error does not hide the other."""
+    out, error = [], None
+    for kind, acc in (("wyze", m.wyze), ("blink", m.blink)):
+        if acc.ready:
+            try:
+                out += [{**c, "kind": kind} for c in await acc.cameras()]
+            except WyzeError as e:
+                error = e
+    if error and not out:
+        raise error
+    if not (m.wyze.ready or m.blink.ready):
+        raise WyzeError("Connect a Wyze or Blink account first")
+    return out
 
 
 @routes.post("/api/cameras")
@@ -327,7 +426,7 @@ async def add(req):
         found = await find(req, d["mac"])
         cid = "".join(ch for ch in found["mac"].lower() if ch.isalnum() or ch == "_")
         # A camera with a cable can be live all the time. A battery camera cannot.
-        base = {"mac": found["mac"], "model": found["model"], "name": found["name"][:40],
+        base = {"kind": found["kind"], "mac": found["mac"], "model": found["model"], "name": found["name"][:40],
                 "mode": "motion" if found["model"] in models.BATTERY or found["model"] not in models.MODELS else "always"}
     c = clean_camera({**base, "id": cid, "vmac": virtual_mac(cid)}, {"ip": d.get("ip", "")})
     check_ip(cfg, c)
@@ -338,9 +437,9 @@ async def add(req):
 
 
 async def find(req, mac):
-    found = next((c for c in await req.app["m"].wyze.cameras() if c["mac"] == mac), None)
+    found = next((c for c in await all_cameras(req.app["m"]) if c["mac"] == mac), None)
     if not found:
-        raise ValueError("Camera not found in the Wyze account")
+        raise ValueError("Camera not found in your accounts")
     if any(c["mac"] == mac for c in req.app["cfg"]["cameras"]):
         raise ValueError("This camera is already added")
     return found
@@ -353,7 +452,7 @@ async def connect(req):
     if old["kind"] != "virtual":
         raise ValueError("This is not a virtual camera")
     found = await find(req, (await req.json())["mac"])
-    c = {**old, "kind": "wyze", "mac": found["mac"], "model": found["model"], "name": found["name"][:40]}
+    c = {**old, "kind": found["kind"], "mac": found["mac"], "model": found["model"], "name": found["name"][:40]}
     cfg["cameras"][cfg["cameras"].index(old)] = c
     cfg.save()
     await req.app["m"].apply(c)
@@ -466,7 +565,7 @@ async def lifespan(app):
             log.warning("web port route: %s", e)
     for c in list(app["cfg"]["cameras"]):
         await m.apply(c)
-    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_events, m.watch_viewers)]
+    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_events, m.poll_blink, m.watch_viewers)]
     yield
     for t in tasks:
         t.cancel()
