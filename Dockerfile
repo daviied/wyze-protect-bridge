@@ -1,5 +1,11 @@
 FROM bluenviron/mediamtx:1.15.0 AS mtx
-FROM alexxit/go2rtc:1.11.0 AS go2rtc
+
+# go2rtc 1.11.0 with a small addition: pan/tilt for the Wyze cameras on the local path
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go2rtc
+ARG TARGETOS TARGETARCH
+RUN apk add --no-cache git
+COPY go2rtc /patch
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH /patch/build.sh /go2rtc
 
 FROM python:3.13-slim AS agora
 ARG TARGETARCH
@@ -27,7 +33,7 @@ ADD --chmod=644 --checksum=sha256:427cc366d34e27ff7a03e2899b5e3671425c262ea2291f
 ADD --chmod=644 --checksum=sha256:c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d \
     https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx /opt/models/yolox_nano.onnx
 COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
-COPY --from=go2rtc /usr/local/bin/go2rtc /usr/local/bin/go2rtc
+COPY --from=go2rtc /go2rtc /usr/local/bin/go2rtc
 COPY --from=agora /opt/agora /opt/agora
 ENV PYTHONPATH=/srv:/opt/agora AGORA_LIBS=/opt/agora/agora/agora_sdk DATA_DIR=/data PYTHONUNBUFFERED=1
 # Fail the build if go2rtc, the AI model or the SDK cannot load.

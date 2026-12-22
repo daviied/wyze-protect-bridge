@@ -285,3 +285,33 @@ def test_ai_source():
         assert [b["type"] for b in sent[0]] == ["vehicle"] and runs == [1]
     finally:
         detect.post = old
+
+
+def test_local_ptz():
+    import asyncio, io
+    from types import SimpleNamespace as N
+    from app.camera import Camera
+    from app.sources import Go2rtcSession
+    assert all(models.PTZ[m] in models.paths(m) for m in models.PTZ)
+    ses = Go2rtcSession.__new__(Go2rtcSession)
+    ses.rx, ses.first = N(stdin=io.BytesIO()), 1
+
+    async def run():
+        cam = Camera.__new__(Camera)
+        cam.c = {"kind": "wyze", "model": "HL_PAN3", "path": "auto"}
+        cam.path_no, cam.turn, cam.session, cam.loop = 0, None, ses, asyncio.get_running_loop()
+        cam.out = N(look=N(direction=lambda d: d), motion=N(mute=0))
+        cam.view_until, cam.c["view_time"] = 0, 60
+        assert cam.has_ptz
+        cam.ptz("move-position", {"direction": "left"})
+        await asyncio.sleep(0.7)
+        cam.ptz("stop-move-position", {})
+        await asyncio.sleep(0.6)
+        assert ses.rx.stdin.getvalue() == b"1 0\n1 0\n"                             # it repeats, and stops
+        cam.ptz("move-position", {"direction": "down"})
+        await asyncio.sleep(0.1)
+        cam.ptz("stop-move-position", {})
+        assert ses.rx.stdin.getvalue().endswith(b"1 0\n0 2\n")
+        cam.c["path"] = "webrtc"                                                     # no commands on this path
+        assert not cam.has_ptz
+    asyncio.run(run())

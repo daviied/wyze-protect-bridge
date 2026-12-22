@@ -9,6 +9,7 @@ import numpy as np
 from .video import kill, read_exact, spawn
 
 log = logging.getLogger("sources")
+STEPS = {"left": "1 0", "right": "2 0", "up": "0 1", "down": "0 2"}
 GO2RTC = os.environ.get("GO2RTC", "go2rtc")
 
 
@@ -93,7 +94,7 @@ class Go2rtcSession(Decoded):
             fd, path = tempfile.mkstemp(suffix=".yaml")      # mode 0600: it has the camera key
             with os.fdopen(fd, "w") as f:
                 json.dump(conf, f)
-            self._spawn("rx", [GO2RTC, "-c", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self._spawn("rx", [GO2RTC, "-c", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             threading.Thread(target=self._log, args=(self.rx,), daemon=True).start()
             self._wait_port(port)
             if self.hear:
@@ -107,6 +108,16 @@ class Go2rtcSession(Decoded):
             if path:
                 os.unlink(path)
             self.dead = True
+
+    def send(self, msg):
+        """Pan/tilt for go2rtc/ptz.go: "horizontal vertical". A stop is not necessary, because each command is one step."""
+        step = STEPS.get((msg.get("params") or {}).get("direction"))
+        if step and self.rx and "move-position" in msg.get("action", "") and "stop" not in msg["action"]:
+            try:
+                self.rx.stdin.write((step + "\n").encode())
+                self.rx.stdin.flush()
+            except (OSError, ValueError):                       # the session ends
+                pass
 
     def _wait_port(self, port):
         end = time.time() + 8
@@ -127,7 +138,9 @@ class Go2rtcSession(Decoded):
                     line = str(d.get("error") or d.get("message") or "")
                 except ValueError:
                     pass
-                if line:
+                if line.startswith("ptz: "):
+                    log.info("pan/tilt: %s", line[5:])
+                elif line:
                     self.error = clean_error(line)
                     log.info("go2rtc: %s", self.error)
         except (OSError, ValueError):

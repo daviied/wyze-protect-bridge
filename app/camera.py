@@ -74,6 +74,7 @@ class Camera:
         self.error, self.reason = "", "sleep"
         self.viewers, self.viewing = Viewers(), False
         self.joins, self.protect_since = Joins(), 0  # UniFi mode: when Protect connected
+        self.turn = None                            # repeats a pan/tilt command
         self.told = {}                              # what the AI of Wyze found, and until when to use it
         self.listeners = set()          # ONVIF event subscriptions
         self.flag = False
@@ -149,12 +150,26 @@ class Camera:
         if params.get("direction"):
             params = {**params, "direction": self.out.look.direction(params["direction"])}
         msg = {"cmd": "run_action", "action": f"camera-position::{action}", "params": params}
+        if self.turn:
+            self.turn.cancel()
+            self.turn = None
         if self.session and self.session.first:
-            self._send_ptz(msg)
+            if self.path == "local" and action != "stop-move-position":
+                self.turn = self.loop.create_task(self._hold(msg))
+            else:
+                self._send_ptz(msg)
         elif action != "stop-move-position":
             self.ptz_cmd = msg
 
+    async def _hold(self, msg):
+        """On the local path, one command is one step. Repeat it until the user lets go, 10 s at most."""
+        for _ in range(20):
+            self._send_ptz(msg)
+            await asyncio.sleep(0.5)
+
     def _send_ptz(self, msg):
+        if not self.session:
+            return
         self.tid = getattr(self, "tid", 0) % 65000 + 1
         self.out.motion.mute = time.time() + 4      # the turn is not motion
         self.session.send({**msg, "tid": self.tid, "ts": int(time.time() * 1000)})
@@ -177,7 +192,7 @@ class Camera:
 
     @property
     def has_ptz(self):
-        return self.virtual or self.c["model"] in models.PTZ
+        return self.virtual or models.PTZ.get(self.c["model"]) in models.paths(self.c["model"], self.c["path"])
 
     @property
     def ready(self):

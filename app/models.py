@@ -20,7 +20,9 @@ MODELS = {                                                   # model: (name, pat
     "LD_CFP": ("Floodlight Pro", ("webrtc",)),
     "ME_WCO3": ("Solar Cam Pan", ("lake",)), "HL_PAN4": ("Cam Pan v4", ("lake",)), "GW_GC1": ("Cam OG", ("lake",)),
 }
-PTZ = {"ME_WCO3", "HL_PAN4"}                                 # pan/tilt commands go through the lake channel only
+PTZ = {"ME_WCO3": "lake", "HL_PAN4": "lake",                # pan/tilt, and the path that its commands use
+       "WYZECP1_JEF": "local", "HL_PAN2": "local", "HL_PAN3": "local", "HL_PANP": "local"}
+NAMES = {"AN_RSCW": "Battery Cam Pro", "GW_WC": "Window Cam"}   # no known video path: the app tries each one
 BATTERY = {"ME_WCO3", "HL_WCO2", "WVOD1", "AN_RSCW", "AN_RDB1"}
 NOTES = {"AN_RSCW": "No known video path", "GW_WC": "No known video path",
          "GW_GC1": "Wyze can require a subscription for this path",
@@ -41,4 +43,4 @@ def info(model, kind="wyze"):
     if kind == "blink":
         return {"model_name": "Blink " + BLINK.get(model, model), "paths": ["blink"], "note": ""}
     note = NOTES.get(model) or ("" if model in MODELS else "Unknown model. The app tries each video path")
-    return {"model_name": MODELS.get(model, (model,))[0], "paths": list(paths(model)), "note": note}
+    return {"model_name": MODELS.get(model, (NAMES.get(model, model),))[0], "paths": list(paths(model)), "note": note}

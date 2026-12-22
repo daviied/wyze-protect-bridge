@@ -27,7 +27,7 @@ cameras and a virtual test camera also work with it.
 | Internet (Blink) | Blink cameras, Minis and doorbells. Old models with `rtsps` streams do not work |
 | None known | Battery Cam Pro, Window Cam |
 
-Pan/tilt works only for the Solar Cam Pan, the Pan v4 and the virtual camera.
+Pan/tilt works for the Solar Cam Pan, the Pan v4, v3, v2, v1, the Pan Pro and the virtual camera. Not for the Duo Cam Pan.
 
 | Mode | Live video |
 |---|---|
@@ -124,7 +124,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
   live for the **Live view time**. A message that comes more than 10 times in an hour is ignored, to save the battery.
 - Usually the first seconds of motion are black, because the camera must wake.
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
-- Pan/tilt commands come from the Cam Pan v4. They are not confirmed on the Solar Cam Pan.
+- Pan/tilt works in two ways. Solar Cam Pan and Cam Pan v4 use the commands of the Cam Pan v4. Cam Pan v1, v2, v3 and Pan Pro use the
+  local command from docker-wyze-bridge. Only simulated cameras were tested. The log shows `the camera answered` for the local command.
 - Each camera uses CPU all the time for its stream. For less load, use 720p and 10 frames per second.
 
 ## Can it work without the cloud?
@@ -157,7 +158,7 @@ MEDIAMTX=/path/to/mediamtx GO2RTC=/path/to/go2rtc AI_MODEL=/path/to/yolox_tiny.o
 ```
 
 The image contains the Agora server SDK (its own license) MediaMTX (MIT) and
-[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Blink support uses [blinkpy](https://github.com/fronzbot/blinkpy) (MIT). The UniFi AI
+[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT), with a small addition for pan/tilt in `go2rtc/`. Blink support uses [blinkpy](https://github.com/fronzbot/blinkpy) (MIT). The UniFi AI
 connection is [protect-camera-bridge](https://github.com/smitty078/protect-camera-bridge) (MIT). The AI model is
 [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache-2.0). Protocol data comes from
 [wyzeapy](https://github.com/SecKatie/wyzeapy) and [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge).
