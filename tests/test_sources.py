@@ -4,6 +4,7 @@ import asyncio, os, shutil, subprocess, sys, time
 import pytest
 from aiohttp import ClientSession, CookieJar, web
 
+from tests.test_blink import loud
 from tests.test_e2e import H, MTX, TOKEN, luma, soap, until
 
 G2R = shutil.which(os.environ.get("GO2RTC", "go2rtc"))
@@ -118,14 +119,15 @@ async def flow(main, sources, cfg):
             assert "PTZConfiguration" not in await onvif(18950, "<GetProfiles/>", "media_service")
             real, urls = sources.Go2rtcSession, []
 
-            def spy(u, *a):                                             # the cloud data is good: play a test stream in its place
+            def spy(u, *a, **k):                                          # the cloud data is good: play a test stream in its place
                 urls.append(u)
-                return real("exec:ffmpeg -v error -re -f lavfi -i testsrc2=size=640x360:rate=15 -c:v libx264 -preset ultrafast "
-                            "-tune zerolatency -g 15 -pix_fmt yuv420p -rtsp_transport tcp -f rtsp {output}", *a)
+                return real("exec:ffmpeg -v error -re -f lavfi -i testsrc2=size=640x360:rate=15 -re -f lavfi -i sine=frequency=1000 -c:a aac -c:v libx264 -preset ultrafast "
+                            "-tune zerolatency -g 15 -pix_fmt yuv420p -rtsp_transport tcp -f rtsp {output}", *a, **k)
             import app.camera
             app.camera.Go2rtcSession = spy
-            await call("PUT", f"cameras/{v}", {"mode": "always"})
+            await call("PUT", f"cameras/{v}", {"mode": "always", "sound": True})
             await until(lambda: state("live"), 20, "go2rtc video")
+            assert await loud(url) > -35      # the sound of the camera
             assert await luma(url) > 60
             assert urls[0].startswith("wyze://127.0.0.1?uid=UID45678901234567890&enr=ENRSECRET1234567&mac=AABBCC000001&") and "dtls=true" in urls[0]
             assert cfg.camera(v)["lan"]["uid"]                          # saved for use with no internet

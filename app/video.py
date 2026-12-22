@@ -88,7 +88,8 @@ class Motion:
 class Session:
     """One live connection to the camera."""
 
-    def __init__(self, info, w, h, on_frame):
+    def __init__(self, info, w, h, on_frame, hear=None):
+        self.hear = hear
         self.w, self.h, self.on_frame = w, h, on_frame
         self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
         self.dec = None
@@ -96,7 +97,7 @@ class Session:
         # The SDK libraries are visible only to the receiver, so they cannot replace those of ffmpeg.
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "LD_LIBRARY_PATH": os.environ.get("AGORA_LIBS", "")}
         self.rx = spawn(RECEIVER, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        self.send(info)
+        self.send({**info, "sound": bool(hear)})
         for f in (self._pump, self._stderr):
             threading.Thread(target=f, daemon=True).start()
 
@@ -122,6 +123,10 @@ class Session:
                 data = read_exact(self.rx.stdout, n)
                 if data is None:
                     break
+                if c == 1:
+                    if self.hear:
+                        self.hear(self, data)
+                    continue
                 if c != codec:
                     codec = c
                     self._decoder(CODEC[c])
@@ -164,6 +169,35 @@ class Session:
         kill(self.dec)
 
 
+class Sound:
+    """Turns the sound of the camera (16 kHz mono, 16 bit) into a stream with no gaps. No sound = silence."""
+
+    RATE, START, MOST = 16000, 3200, 16000                   # bytes: start with 0.1 s in the buffer, keep 0.5 s at most
+
+    def __init__(self):
+        self.buf, self.on, self.lock = bytearray(), False, threading.Lock()
+
+    def add(self, pcm):
+        with self.lock:
+            self.buf += pcm
+            if len(self.buf) > self.MOST:
+                del self.buf[:(len(self.buf) - self.MOST // 2) // 2 * 2]
+
+    def take(self, samples):
+        n = samples * 2
+        with self.lock:
+            self.on = len(self.buf) >= (n if self.on else max(n, self.START))
+            if not self.on:
+                return bytes(n)
+            out = bytes(self.buf[:n])
+            del self.buf[:n]
+            return out
+
+    def clear(self):
+        with self.lock:
+            self.buf.clear()
+
+
 class Output:
     """Constant H.264 output with two qualities: main and sub (360p)."""
 
@@ -172,6 +206,8 @@ class Output:
         self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
         self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
+        # Protect believes that each UniFi camera has a microphone. Its browser player waits for sound, and freezes if there is none.
+        self.track, self.sound = cam["sound"] or cam["protocol"] == "unifi", Sound()
         self.zones = None                         # motion zones from Protect
         self.motion, self.look = Motion(cam["sensitivity"]), Look(cam["image"], self.w, self.h)
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -180,6 +216,7 @@ class Output:
     def select(self, session, sensitivity):
         """Show the frames of this session only. None = black."""
         self.source = session
+        self.sound.clear()
         if session is None:
             self.slot = None
         else:
@@ -193,6 +230,10 @@ class Output:
         if zones := self.motion.check(data, self.w, self.h, zones=self.zones):
             self.on_motion(zones)
 
+    def hear(self, session, pcm):
+        if session is self.source:
+            self.sound.add(pcm)
+
     @property
     def live(self):
         return self.slot is not None and time.time() - self.t < STALE
@@ -201,7 +242,7 @@ class Output:
         slot = self.slot
         return slot if slot is not None and time.time() - self.t < STALE else self.black
 
-    def _cmd(self):
+    def _cmd(self, audio=None):
         g = str(self.fps)                                    # a key picture each second: live view opens faster
         x = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
              "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "1" if self.fps <= 20 else "2",      # a second thread adds a delay of one picture
@@ -209,18 +250,29 @@ class Output:
              "-x264-params", "sliced-threads=0:slices=1"]
 
         def out(label, rate, name):
-            return ["-map", label, *x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",
+            sound = ["-map", "1:a", "-c:a", "aac", "-b:a", "32k"] if audio is not None else []
+            return ["-map", label, *sound, *x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",
+                    "-max_interleave_delta", "1", "-muxdelay", "0",      # do not wait for sound, and do not collect it
                     "-f", "rtsp", "-rtsp_transport", "tcp", f"{self.url}/{name}"]
         return ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{self.w}x{self.h}",
-                "-framerate", str(self.fps), "-i", "-", "-filter_complex", "[0:v]split[a][b];[b]scale=640:360[c]",
+                "-framerate", str(self.fps), "-i", "-",
+                *(["-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", str(Sound.RATE), "-ac", "1", "-i", f"pipe:{audio}"]
+                  if audio is not None else []), "-filter_complex", "[0:v]split[a][b];[b]scale=640:360[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
 
     def _run(self):
         while self.running:
-            p = spawn(self._cmd(), stdin=subprocess.PIPE)
-            start = nxt = time.monotonic()
+            hear, say = os.pipe() if self.track else (None, None)
+            p = spawn(self._cmd(hear), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
+            if self.track:
+                os.close(hear)
+            start, n = time.monotonic(), 0
+            nxt = start
             try:
                 while self.running:
+                    if self.track:                            # the same time of sound for each picture, so both stay together
+                        n += 1
+                        os.write(say, self.sound.take(Sound.RATE * n // self.fps - Sound.RATE * (n - 1) // self.fps))
                     p.stdin.write(self.current())
                     if time.monotonic() - start > 3:
                         self.ok = time.time()
@@ -233,6 +285,8 @@ class Output:
             except OSError:
                 log.warning("encoder stopped, restart")
             kill(p)
+            if self.track:
+                os.close(say)
             if self.running:
                 time.sleep(1.5)
 

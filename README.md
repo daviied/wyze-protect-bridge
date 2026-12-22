@@ -15,7 +15,9 @@ cameras and a virtual test camera also work with it.
 
 - Protect always gets a stream. The picture is **black** while the camera sleeps.
 - The app selects the video path for each model. You can change it in the camera settings.
-- There is no audio. In the UniFi AI mode the app sends a silent track, because the browser player of Protect needs one.
+- **Sound** is off at first. Turn it on in the camera settings. It works for Blink, for Wyze and for the virtual camera (a beep).
+  Sound from the Solar Cam Pan, Pan v4 and OG (Agora path) is not tested with a real camera. There is no two-way talk.
+  In the UniFi AI mode with sound off, the app sends silence, because the browser player of Protect needs a sound track.
 
 | Video path | Cameras |
 |---|---|

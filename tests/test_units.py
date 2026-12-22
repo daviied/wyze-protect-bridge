@@ -227,3 +227,15 @@ def test_zone_state():
     assert Camera.active_zones(cam) == ["2"]
     Camera.motion(cam, "wyze")                                                     # the cloud does not know the place
     assert Camera.active_zones(cam) == ["1", "2"]
+
+
+def test_sound():
+    from app.video import Sound
+    s = Sound()
+    assert s.take(1000) == bytes(2000)
+    s.add(b"\1\2" * 1000)
+    assert s.take(100) == bytes(200)                                               # waits for 0.1 s of sound
+    s.add(b"\1\2" * 1000)
+    assert s.take(1000) == b"\1\2" * 1000 and s.take(1500) == bytes(3000)
+    s.add(b"\1\2" * 50000)
+    assert len(s.buf) <= Sound.MOST and s.take(100) == b"\1\2" * 100                # old sound goes away, no growing delay

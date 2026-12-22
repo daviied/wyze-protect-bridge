@@ -1,7 +1,7 @@
 """Child process: joins one Agora channel and writes the camera's encoded video to stdout.
 
 stdin : line 1 = session JSON. Later lines = JSON messages for the camera data channel.
-stdout: records of <1 byte codec><4 byte length><frame>. Codec: 2 = H.264, 3 = H.265.
+stdout: records of <1 byte codec><4 byte length><frame>. Codec: 2 = H.264, 3 = H.265, 1 = sound (16 kHz mono, 16 bit).
 It is a separate process because the native SDK allows one instance for each process, and
 so that an SDK crash cannot stop the other cameras.
 """
@@ -65,6 +65,29 @@ def main():
             except OSError:
                 stop.set()
 
+    def listen():
+        from agora.rtc.audio_frame_observer import IAudioFrameObserver
+
+        class Ear(IAudioFrameObserver):
+            heard = False
+
+            def on_playback_audio_frame_before_mixing(self, user, channel, uid, frame, *vad):
+                if not self.heard:
+                    self.heard = True
+                    note("camera sends sound")
+                try:
+                    pcm = bytes(frame.buffer)
+                    with lock:
+                        out.write(struct.pack(">BI", 1, len(pcm)) + pcm)
+                except OSError:
+                    stop.set()
+                return 1
+        user = conn.local_user
+        results = (user.set_playback_audio_frame_before_mixing_parameters(1, 16000),
+                   conn.register_audio_frame_observer(Ear(), 0, None), user.subscribe_all_audio())
+        if any(r is not None and r < 0 for r in results):
+            note(f"sound is not possible: {results}")
+
     svc = AgoraService()
     svc.initialize(AgoraServiceConfig(appid=s["app_id"], enable_video=1, enable_audio_processor=0,
                                       audio_scenario=AudioScenarioType.AUDIO_SCENARIO_CHORUS,
@@ -78,6 +101,11 @@ def main():
     conn.register_video_encoded_frame_observer(video)
     conn.local_user.subscribe_all_video(VideoSubscriptionOptions(
         type=VideoStreamType.VIDEO_STREAM_HIGH, encodedFrameOnly=True))
+    if s.get("sound"):
+        try:
+            listen()
+        except Exception as e:              # the video must continue
+            note(f"sound is not possible: {type(e).__name__}")
     r = conn.enable_encryption(1, EncryptionConfig(encryption_mode=s["mode"], encryption_key=s["key"],
                                                    encryption_kdf_salt=bytearray(base64.b64decode(s["salt"]))))
     if r != 0:

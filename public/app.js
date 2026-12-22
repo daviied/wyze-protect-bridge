@@ -206,6 +206,7 @@ function cam() {
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
         pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
+      check('Sound', e.sound, set('sound')), el('p.muted', {}, 'Also records sound. In some places, the law requires that people agree to this.'),
       c.kind !== 'blink' ? '' : check('Hide the Blink logo (blurs that corner)', e.hide_logo, set('hide_logo')),
       el('p.muted', {}, 'If you change the Protect resolution or frame rate, remove the camera from Protect and adopt it again.'),
       el('div.row.between', {}, btn('Save', async () => { await api('cameras/' + c.id, 'PUT', e); await go('cam', c.id); }, 'pri', 'Saved'),

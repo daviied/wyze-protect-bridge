@@ -30,9 +30,17 @@ async def rest(req):
     return web.json_response({"id": 1, "clips": []})
 
 
+async def loud(url):
+    """Mean volume in dB."""
+    p = await asyncio.create_subprocess_exec("ffmpeg", "-rtsp_transport", "tcp", "-i", url, "-t", "3", "-vn", "-af", "volumedetect", "-f", "null", "-",
+                                             stderr=subprocess.PIPE)
+    text = (await p.communicate())[1].decode()
+    return float(text.split("mean_volume: ")[1].split()[0]) if "mean_volume" in text else -99
+
+
 async def immi(r, w):
     HEADERS.append(await r.readexactly(122))
-    p = await asyncio.create_subprocess_exec("ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15", "-c:v", "libx264",
+    p = await asyncio.create_subprocess_exec("ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15", "-re", "-f", "lavfi", "-i", "sine=frequency=1000", "-c:a", "aac", "-c:v", "libx264",
                                              "-preset", "ultrafast", "-tune", "zerolatency", "-g", "15", "-pix_fmt", "yuv420p", "-f", "mpegts", "-",
                                              stdout=subprocess.PIPE)
     try:
@@ -112,7 +120,7 @@ async def flow(main, cfg, ctx, tmp):
             assert st["blink"]["ready"] and not st["blink"]["code"] and "SECRETPW" not in json.dumps(st) + (tmp / "config.json").read_text()
             assert [(c["mac"], c["model_name"]) for c in await call("GET", "discover")] == [("BLINK_7", "Blink catalina"), ("BLINK_8", "Blink Mini")]
             cid = (await call("POST", "cameras", {"mac": "BLINK_7"}))["id"]
-            await call("PUT", f"cameras/{cid}", {"hold": 10, "sensitivity": 0, "wake_on_view": False, "height": 360})
+            await call("PUT", f"cameras/{cid}", {"hold": 10, "sensitivity": 0, "wake_on_view": False, "height": 360, "sound": True})
             url = f"rtsp://protect:{cfg['onvif']['password']}@127.0.0.1:18534/{cid}/main"
 
             async def ok():
@@ -131,6 +139,7 @@ async def flow(main, cfg, ctx, tmp):
             await until(lambda: state("live"), 25, "live")
             assert await luma(url) > 60
             assert (await cam())["damaged"] == 0
+            assert await loud(url) > -35                                           # the sound of the camera
             assert HEADERS[0][8:12] == b"G8T1" and b"LVTOKEN" in HEADERS[0]
 
             # sleep: the live view ends at Blink too. A clip of that live view does not wake the camera.

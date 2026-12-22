@@ -15,7 +15,7 @@ ROTATE = 50 * 60          # the Agora token is good for 60 minutes: change over 
 BLINK_FIRST = 120          # Blink can need up to 2 minutes to start
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
-OUTPUT_KEYS = ("height", "fps", "bitrate")
+OUTPUT_KEYS = ("height", "fps", "bitrate", "sound", "protocol")
 WALK = 10                 # seconds that the person in the virtual camera walks
 
 
@@ -161,18 +161,18 @@ class Camera:
 
     async def open(self):
         w, h, frame, mac, model = self.out.w, self.out.h, self.out.frame, self.c["mac"], self.c["model"]
-        path = self.path
+        path, hear = self.path, self.out.hear if self.c["sound"] else None
         if path == "virtual":
-            return VirtualSession(self.c["name"], self.c["fps"], w, h, frame, self.walking)
+            return VirtualSession(self.c["name"], self.c["fps"], w, h, frame, self.walking, hear)
         if path == "blink":
-            return BlinkSession(await self.blink.stream(mac), w, h, frame, self.c["hide_logo"])
+            return BlinkSession(await self.blink.stream(mac), w, h, frame, self.c["hide_logo"], hear)
         if path == "lake":
-            return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"]}, w, h, frame)
+            return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"]}, w, h, frame, hear)
         if path == "webrtc":
             data = await self.wyze.signaling(mac, model)
             key = secrets.token_urlsafe(24)
             self.signals = {key: data}
-            return Go2rtcSession(f"webrtc:{self.signal_url}/{self.c['id']}/{key}#format=wyze", w, h, frame)
+            return Go2rtcSession(f"webrtc:{self.signal_url}/{self.c['id']}/{key}#format=wyze", w, h, frame, hear=hear)
         lan = self.c["lan"]
         try:
             new = await self.wyze.device(mac)
@@ -188,7 +188,7 @@ class Camera:
             raise WyzeError("The camera firmware has no DTLS, so local video is not possible. Update the firmware")
         q = urlencode({"uid": lan["uid"], "enr": lan["enr"], "mac": lan["mac"], "model": model, "dtls": "true",
                        "subtype": "sd" if self.c["source"] in ("360p", "SD") else "hd"})
-        return Go2rtcSession(f"wyze://{lan['ip']}?{q}", w, h, frame)
+        return Go2rtcSession(f"wyze://{lan['ip']}?{q}", w, h, frame, hear=hear)
 
     # ---- state
     def want(self, now):

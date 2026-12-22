@@ -20,8 +20,8 @@ def clean_error(text):
 class Decoded:
     """A session whose video comes from ffmpeg."""
 
-    def __init__(self, source, w, h, on_frame, hide_logo=False):
-        self.hide_logo = hide_logo
+    def __init__(self, source, w, h, on_frame, hide_logo=False, hear=None):
+        self.hide_logo, self.hear, self.ear = hide_logo, hear, None
         self.source, self.w, self.h, self.on_frame = source, w, h, on_frame
         self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
         self.rx = self.dec = None
@@ -56,9 +56,24 @@ class Decoded:
             self.first = self.first or time.time()
             self.on_frame(self, f)
 
+    def _listen(self, *args, feed=None):
+        """Sound uses its own process, so a camera with no sound, or a fault, cannot stop the video."""
+        try:
+            ear = self._spawn("ear", ["ffmpeg", "-v", "error", *args, "-vn", "-ar", "16000", "-ac", "1", "-f", "s16le", "-flush_packets", "1", "-"],
+                              stdin=subprocess.PIPE if feed else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if feed:
+                threading.Thread(target=self._write, args=(ear, feed), daemon=True).start()
+            while pcm := read_exact(ear.stdout, 1024):
+                self.hear(self, pcm)
+            if not self.dead:
+                log.info("The camera sends no more sound")
+        except (OSError, ValueError):
+            pass
+
     def close(self):
         with self.lock:
             self.dead = True
+        kill(self.ear)
         kill(self.dec)
         kill(self.rx)
 
@@ -81,6 +96,9 @@ class Go2rtcSession(Decoded):
             self._spawn("rx", [GO2RTC, "-c", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             threading.Thread(target=self._log, args=(self.rx,), daemon=True).start()
             self._wait_port(port)
+            if self.hear:
+                threading.Thread(target=self._listen, args=("-rtsp_transport", "tcp", "-timeout", "40000000", "-fflags", "nobuffer", "-probesize", "5000",
+                                                            "-i", f"rtsp://127.0.0.1:{port}/cam?audio"), daemon=True).start()
             self._frames(self._decode("-rtsp_transport", "tcp", "-timeout", "40000000", "-fflags", "nobuffer",
                                       "-i", f"rtsp://127.0.0.1:{port}/cam?video"))
         except (OSError, ValueError) as e:
@@ -186,6 +204,7 @@ class BlinkSession(Decoded):
 
     def begin(self):
         self.loop, self.q, self.guard = asyncio.get_running_loop(), queue.Queue(400), TsGuard()
+        self.heard = queue.Queue(400)
         self.task = asyncio.create_task(self._read())
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -193,6 +212,8 @@ class BlinkSession(Decoded):
         try:
             async for data in self.source.iter_mpegts():
                 if data := self.guard.feed(data):
+                    if self.hear and not self.heard.full():
+                        self.heard.put_nowait(data)
                     self.q.put_nowait(data)
         except queue.Full:
             self.error = "The computer is too slow to decode the video"
@@ -204,11 +225,12 @@ class BlinkSession(Decoded):
             self.dead = True
             self.loop.run_in_executor(None, self.close)
 
-    def _write(self, dec):
+    def _write(self, dec, q=None):
+        q = q or self.q
         try:
-            while not self.dead or not self.q.empty():
+            while not self.dead or not q.empty():
                 try:
-                    dec.stdin.write(self.q.get(timeout=1))
+                    dec.stdin.write(q.get(timeout=1))
                 except queue.Empty:
                     pass
         except (OSError, ValueError):
@@ -219,6 +241,9 @@ class BlinkSession(Decoded):
             dec = self._decode("-probesize", "500000", "-analyzeduration", "500000", "-fflags", "nobuffer", "-f", "mpegts", "-i", "-",
                                stdin=subprocess.PIPE)
             threading.Thread(target=self._write, args=(dec,), daemon=True).start()
+            if self.hear:
+                threading.Thread(target=self._listen, args=("-probesize", "200000", "-analyzeduration", "500000", "-fflags", "nobuffer", "-f", "mpegts", "-i", "-"),
+                                 kwargs={"feed": self.heard}, daemon=True).start()
             self._frames(dec)
         except (OSError, ValueError):
             pass
@@ -237,9 +262,10 @@ class VirtualSession:
 
     WAKE = 2                                     # a real camera also needs time to wake
 
-    def __init__(self, name, fps, w, h, on_frame, walking):
+    def __init__(self, name, fps, w, h, on_frame, walking, hear=None):
         self.name, self.fps, self.w, self.h, self.on_frame, self.walking = name, fps, w, h, on_frame, walking
         self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
+        self.hear, self.beat = hear, 0
         self.x, self.y, self.v = w // 4, h // 8, (0, 0)
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -306,6 +332,10 @@ class VirtualSession:
             U[:lh // 2, :lw // 2] = V[:lh // 2, :lw // 2] = 128
             self.first = self.first or time.time()
             self.on_frame(self, Y.tobytes() + U.tobytes() + V.tobytes())
+            if self.hear:                         # a short, quiet beep each 2 seconds
+                t = (self.beat + np.arange(16000 // self.fps)) / 16000
+                self.beat += len(t)
+                self.hear(self, (np.sin(t * 2 * np.pi * 800) * 3000 * (t % 2 < 0.15)).astype("<i2").tobytes())
             nxt = max(nxt + 1 / self.fps, time.monotonic() - 1)
             time.sleep(max(0, nxt - time.monotonic()))
 

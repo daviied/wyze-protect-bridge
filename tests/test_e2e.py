@@ -192,12 +192,14 @@ async def flow(main, wyze, camera, cfg, log, mp):
             mp.setattr(camera, "ROTATE", 3000)
 
             # quality change
-            await call("PUT", f"cameras/{cid}", {"height": 360, "fps": 10, "mode": "always"})
+            await call("PUT", f"cameras/{cid}", {"height": 360, "fps": 10, "mode": "always", "sound": True})
             await until(ok, 15, "stream after quality change")
-            p = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-show_entries", "stream=width,height,codec_name",
+            p = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-show_entries", "stream=width,height,codec_name", "-select_streams", "v",
                                                      "-of", "csv=p=0", url + "main", stdout=subprocess.PIPE)
             assert (await p.communicate())[0].decode().strip() == "h264,640,360"
             await until(is_live, 20, "always live")
+            from tests.test_blink import loud
+            assert await loud(url + "main") > -35                                      # the sound of the camera
             await call("DELETE", f"cameras/{cid}")
     finally:
         await runner.cleanup()
