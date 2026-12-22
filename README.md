@@ -102,6 +102,12 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 - This is not an official function. A Protect update can stop it. Ubiquiti does not support it.
 - If the camera does not connect again, remove it from Protect, push **Adopt again**, and adopt it.
 
+## Picture settings
+
+Mirror, flip, brightness, contrast, color, hue, sharpness and noise are in the camera settings under **Picture**. The app changes the
+video itself, so they work for each camera. In the UniFi AI mode you can also use the image settings in Protect. Protect's HDR/WDR,
+infrared, zoom and focus settings have no effect. Sharpness and noise use more CPU.
+
 ## Limits
 
 - **Live view wake is a best guess.** Protect does not tell a camera that a person is watching. The bridge wakes the

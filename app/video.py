@@ -6,6 +6,8 @@ import io, json, logging, os, struct, subprocess, sys, threading, time
 
 import numpy as np
 
+from .look import Look
+
 log = logging.getLogger("video")
 RECEIVER = os.environ.get("RECEIVER_CMD", "").split() or [sys.executable, "-m", "app.receiver"]
 STALE = 6            # seconds without a new frame before the picture goes black
@@ -152,7 +154,7 @@ class Output:
         self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
         self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
-        self.motion = Motion(cam["sensitivity"])
+        self.motion, self.look = Motion(cam["sensitivity"]), Look(cam["image"], self.w, self.h)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -167,6 +169,7 @@ class Output:
     def frame(self, session, data):
         if session is not self.source:
             return
+        data = self.look(data)
         self.slot, self.t = data, time.time()
         if self.motion.check(data, self.w, self.h):
             self.on_motion()

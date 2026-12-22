@@ -190,6 +190,21 @@ async def flow(main, cfg, ctx, tmp):
             await asyncio.sleep(0.3)
             assert vc.session.x > x and vc.session.v == (0, 0)
 
+            # picture settings from Protect. The same values again do not replace a change made in the app.
+            async def image(**want):
+                async def ok():
+                    return {k: vc.c["image"][k] for k in want} == want
+                await until(ok, 5, f"image {want}")
+            isp = {"brightness": 50, "contrast": 50, "mirror": 1, "flip": 0, "wdr": 1, "denoise": 50}
+            await con.send("ChangeIspSettings", isp)
+            await image(mirror=True, flip=False)
+            answer = [m for m in con.msgs if m["functionName"] == "ChangeIspSettings"][-1]["payload"]
+            assert int(answer["mirror"]) == 1 and answer["brightness"] == 50
+            await call("PUT", f"cameras/{cid}", {"image": {"brightness": 70}})
+            await con.send("ChangeIspSettings", isp)
+            await con.send("ChangeIspSettings", {**isp, "contrast": 60})
+            await image(brightness=70, contrast=60, mirror=True)
+
             # adopt again: the old identity is gone
             await call("POST", f"cameras/{cid}/readopt")
             await until(lambda: unifi("adopt"), 20, "adopt again")

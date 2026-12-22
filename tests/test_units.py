@@ -167,3 +167,34 @@ def test_unifi_viewer():
         assert cam.viewing == one
         Camera.viewer_count(cam, 2)
         assert cam.viewing == two
+
+
+def test_look():
+    import numpy as np
+    from app.look import NEUTRAL, Look, clean
+    w, h = 64, 48
+    rng = np.random.default_rng(1)
+    y, u, v = rng.integers(60, 180, (h, w), np.uint8), rng.integers(90, 160, (h // 2, w // 2), np.uint8), np.full((h // 2, w // 2), 150, np.uint8)
+    f = y.tobytes() + u.tobytes() + v.tobytes()
+
+    def run(times=1, **kw):
+        look = Look(kw, w, h)
+        for _ in range(times):
+            a = np.frombuffer(look(f), np.uint8)
+        assert len(a) == len(f)
+        n = w * h
+        return a[:n].reshape(h, w).astype(int), a[n:n * 5 // 4].reshape(h // 2, w // 2).astype(int), a[n * 5 // 4:].reshape(h // 2, w // 2).astype(int)
+    assert Look({}, w, h)(f) is f                                                   # no change costs nothing
+    a = run(mirror=1, flip=1)
+    assert (a[0] == y[::-1, ::-1]).all() and (a[1] == u[::-1, ::-1]).all()
+    assert (run(mirror=1)[0] == y[:, ::-1]).all() and (run(flip=1)[0] == y[::-1]).all()
+    assert run(brightness=80)[0].mean() > y.mean() + 30 and run(brightness=20)[0].mean() < y.mean() - 30
+    assert run(contrast=80)[0].std() > y.std() * 1.2 and run(contrast=20)[0].std() < y.std() * .8
+    grey = run(saturation=0)
+    assert (abs(grey[1] - 128) <= 1).all() and (abs(grey[2] - 128) <= 1).all()
+    assert abs(run(hue=100)[1].mean() - (128 - 22)) < 3                             # 90 degrees: V moves to -U
+    assert run(sharpness=90)[0].std() > y.std() > run(sharpness=10)[0].std()
+    assert (abs(run(times=2, denoise=100)[0] - y) <= 1).all()
+    assert clean({"brightness": 500, "flip": 1, "zoom": 3}) == {**NEUTRAL, "brightness": 100, "flip": True}
+    m = Look({"mirror": 1}, w, h)
+    assert m.box([100, 200, 50, 60]) == [850, 200, 50, 60] and m.direction("left") == "right" and m.direction("up") == "up"

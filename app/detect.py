@@ -168,7 +168,7 @@ class Worker:
         st[1] = t
         truth = getattr(out.source, "truth", None)            # the virtual camera knows where its person is
         if truth:
-            boxes = truth()
+            boxes = [{**b, "coord": out.look.box(b["coord"])} for b in truth()]
         else:
             size = cam.c["ai_model"]
             if size not in self.models:

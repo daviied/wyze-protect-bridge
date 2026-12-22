@@ -6,6 +6,7 @@ from . import models
 from .config import HEIGHTS
 from .schedule import mode_live
 from .sources import BlinkSession, Go2rtcSession, VirtualSession
+from .look import Look
 from .video import Output, Session
 from .wyze import WyzeError
 
@@ -100,6 +101,8 @@ class Camera:
         if not self.has_ptz:
             return
         self.wake()
+        if params.get("direction"):
+            params = {**params, "direction": self.out.look.direction(params["direction"])}
         msg = {"cmd": "run_action", "action": f"camera-position::{action}", "params": params}
         if self.session and self.session.first:
             self._send_ptz(msg)
@@ -285,6 +288,9 @@ class Camera:
             self.open_output()
         else:
             self.out.motion.sens = c["sensitivity"]
+            if old["image"] != c["image"]:
+                self.out.motion.mute = time.time() + 2      # the change is not motion
+                self.out.look = Look(c["image"], self.out.w, self.out.h)
             if old["source"] != c["source"] and self.session:
                 self.session.send({"resolution": c["source"]})
 

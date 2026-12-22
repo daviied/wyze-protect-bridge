@@ -1,5 +1,5 @@
 # CasaOS: App Store -> Custom Install -> Import. Paste this file.
-# Change the 6 lines marked CHANGE so that they agree with your network.
+# Change the 7 lines marked CHANGE so that they agree with your network.
 name: wyze-protect-bridge
 services:
   wyze-protect-bridge:
@@ -41,4 +41,5 @@ networks:
     ipam:
       config:
         - subnet: 192.168.1.0/24       # CHANGE: your LAN
+          ip_range: 192.168.1.240/32   # CHANGE: the same address as ipv4_address, then /32
           gateway: 192.168.1.1         # CHANGE: your router

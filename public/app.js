@@ -58,6 +58,7 @@ function gate() {
 
 const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
 const FOUND = {person: 'Person', vehicle: 'Vehicle', animal: 'Animal'};
+const LOOK = {brightness: 'Brightness', contrast: 'Contrast', saturation: 'Color', hue: 'Hue', sharpness: 'Sharpness', denoise: 'Less noise'};
 const UNIFI = {adopt: 'Ready. Open Protect and adopt this camera (UniFi camera, not third-party).', rejected: 'Protect rejected the login. Remove the camera from Protect, then push “Adopt again”.',
   connecting: 'Connecting to Protect…', connected: 'Connected to Protect.', stopped: 'The connection to Protect stopped. The app tries again.'};
 const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', blink: 'Internet (Blink)', virtual: 'Virtual'};
@@ -158,7 +159,8 @@ function cam() {
     return r;
   }
   function form() {
-    const f = el('div.card'), again = () => f.replaceWith(form()), stay = k => ev => { set(k)(ev); again(); };
+    const f = el('div.card'), again = () => f.replaceWith(form()), stay = k => ev => { set(k)(ev); again(); },
+      look = k => ev => { const t = ev.target; e.image[k] = t.type === 'checkbox' ? t.checked : Number(t.value); };
     f.append(el('h2', {}, 'Camera settings'), check('Camera on', e.enabled, set('enabled')),
       field('Name', {value: e.name, maxLength: 40, oninput: set('name')}));
     if (!S.shared) f.append(field('IP address in Protect', {value: e.ip, inputMode: 'decimal', oninput: set('ip')}));
@@ -195,6 +197,10 @@ function cam() {
         field('Longest clip (s)', {type: 'number', min: 30, max: 3600, value: e.max_clip, oninput: set('max_clip', 1)})),
       field('Sensitivity while live (0 = off)', {type: 'range', min: 0, max: 100, value: e.sensitivity, oninput: set('sensitivity', 1)}),
       c.kind !== 'virtual' ? '' : field('Automatic motion: each … minutes (0 = off)', {type: 'number', min: 0, max: 1440, value: e.auto_motion, oninput: set('auto_motion', 1)}),
+      el('h3', {}, 'Picture'), el('div.two', {}, check('Mirror (left and right)', e.image.mirror, look('mirror')), check('Flip (upside down)', e.image.flip, look('flip'))),
+      el('div.two', {}, Object.entries(LOOK).map(([k, t]) => field(t, {type: 'range', min: 0, max: 100, value: e.image[k], oninput: look(k)}))),
+      el('p.muted', {}, 'The middle is no change.' + (e.protocol === 'unifi' ? ' You can also use the image settings in Protect. The last change is used.' : '')),
+      el('div.row', {}, btn('Reset picture', () => { e.image = {mirror: false, flip: false, ...Object.fromEntries(Object.keys(LOOK).map(k => [k, 50]))}; again(); })),
       el('h3', {}, 'Quality'), c.kind !== 'wyze' ? '' : pick('Video path', e.path, ['auto', 'local', 'webrtc', 'lake'].map(x => [x, PATH[x]]), set('path')),
       c.kind !== 'wyze' ? '' : pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),

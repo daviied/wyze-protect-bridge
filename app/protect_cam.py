@@ -6,6 +6,8 @@ import aiohttp
 import unifi.main
 from unifi.cams.rtsp import RTSPCam
 
+from .look import NEUTRAL
+
 
 class BridgeCam(RTSPCam):
     http = None
@@ -14,6 +16,7 @@ class BridgeCam(RTSPCam):
     def add_parser(cls, parser):
         super().add_parser(parser)
         parser.add_argument("--control-url", required=True)
+        parser.add_argument("--image-url", required=True)
 
     async def get_feature_flags(self):
         """The bridge always reports 4K. Report the size of the video that this camera sends."""
@@ -32,13 +35,29 @@ class BridgeCam(RTSPCam):
                 keep.append({**b, "zones": zones} if zones else b)
         await super()._on_ai_boxes(keep, **kw)
 
-    async def continuous_move(self, x, y, z):
+    async def _tell(self, url, body):
         self.http = self.http or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5))
         try:
-            async with self.http.post(self.args.control_url, json={"x": x, "y": y}):
-                pass
+            async with self.http.post(url, json=body) as r:
+                if r.status != 200:
+                    self.logger.warning("The app refused %s", sorted(body))
         except (aiohttp.ClientError, TimeoutError) as e:
-            self.logger.warning("Pan/tilt failed: %s", type(e).__name__)
+            self.logger.warning("The app did not answer: %s", type(e).__name__)
+
+    async def continuous_move(self, x, y, z):
+        await self._tell(self.args.control_url, {"x": x, "y": y})
+
+    image = None
+
+    async def change_video_settings(self, options):
+        """Protect's picture settings. The app applies them."""
+        new = {k: options[k] for k in NEUTRAL if options.get(k) is not None}
+        self.image = {**(self.image or {}), **new}
+        if new:
+            await self._tell(self.args.image_url, new)
+
+    async def get_video_settings(self):
+        return dict(self.image or {})                       # repeat the values, so the sliders in Protect stay
 
     async def ptz_position(self):
         if not self.args.ptz:

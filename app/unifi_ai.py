@@ -28,7 +28,7 @@ class UnifiCam:
                 "--click-to-adopt", f"{self.folder}/token", "--mac", c["vmac"].replace(":", "").upper(), "--ip", self.host,
                 "--bind-source", "--name", c["name"], "--model", model, "--sysid", sysid, "--platform", platform,
                 "--fw-version", fw, "--fw-build", build, "bridge", "--source", f"{self.rtsp}/{c['id']}/main", f"{self.rtsp}/{c['id']}/sub",
-                "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}",
+                "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--image-url", f"{self.internal}/image/{c['id']}",
                 "--http-bind-address", "127.0.0.1", "--ai-sink-port", str(self.sink), "--no-audio", "--ffmpeg-args=-c:v copy",
                 "--hi-width", str(HEIGHTS[c["height"]]), "--hi-height", str(c["height"]), "--hi-fps", str(c["fps"]),
                 "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else [])]

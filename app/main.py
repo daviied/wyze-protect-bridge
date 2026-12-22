@@ -10,6 +10,7 @@ from .blink import Blink, BlinkError
 from .camera import Camera
 from .detect import Worker
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
+from .look import NEUTRAL, clean as clean_image
 from .onvif import Device, Discovery, direction
 from .unifi_ai import UnifiCam
 from .video import jpeg
@@ -596,6 +597,22 @@ async def child_ptz(req):
     if to != cam.turning:                                     # Protect repeats the command while the user holds the control
         cam.turning = to
         cam.ptz(*(("move-position", {"direction": to, "step": 1000}) if to else ("stop-move-position", {})))
+    return web.json_response({"ok": True})
+
+
+@routes.post("/internal/{key}/image/{id}")
+async def child_image(req):
+    """Protect sends all its values at each connection. Use only what changed, so it does not replace settings from this app."""
+    child(req)
+    cfg, old, new = req.app["cfg"], get_cam(req), await req.json()
+    seen = {**NEUTRAL, **old["image_protect"]}
+    got = clean_image(new, seen)
+    changed = {k: v for k, v in got.items() if v != seen[k]}
+    if changed:
+        c = {**clean_camera(old, {"image": changed}), "image_protect": got}
+        cfg["cameras"][cfg["cameras"].index(old)] = c
+        cfg.save()
+        await req.app["m"].apply(c)
     return web.json_response({"ok": True})
 
 

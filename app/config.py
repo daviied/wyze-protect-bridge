@@ -1,6 +1,7 @@
 """Settings file. Holds secrets, so it is written with mode 0600."""
 import copy, hashlib, hmac, json, os, re, secrets, tempfile
 
+from .look import NEUTRAL, clean as clean_image
 from .models import PATHS
 
 DATA = os.environ.get("DATA_DIR", "/data")
@@ -21,7 +22,7 @@ DEFAULTS = {
     "cameras": [],
 }
 CAMERA = {
-    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "hide_logo": False,
+    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "protocol": "onvif", "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
@@ -89,6 +90,8 @@ def clean_camera(old, new):
                       ("auto_motion", 0, 1440), ("ai_confidence", 20, 95), ("ai_rate", 1, 5)):
         if k in new:
             c[k] = _int(new[k], lo, hi, k)
+    if "image" in new:
+        c["image"] = clean_image(new["image"], c["image"])
     if "ai_types" in new:
         c["ai_types"] = [t for t in CAMERA["ai_types"] if t in new["ai_types"]]
     if "windows" in new:
