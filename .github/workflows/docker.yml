@@ -18,7 +18,7 @@ jobs:
       - run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
           pip install -r requirements.txt pytest
-          docker create --name m bluenviron/mediamtx:1.15.0 && docker cp m:/mediamtx ./mediamtx-bin
+          docker create --name mtx bluenviron/mediamtx:1.15.0 && docker cp mtx:/mediamtx ./mediamtx-bin
       - run: MEDIAMTX=$PWD/mediamtx-bin timeout 180 python -m pytest -q
   image:
     needs: test
