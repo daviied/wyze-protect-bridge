@@ -3,7 +3,7 @@ import asyncio, json, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
 from .talk import Talk
-from .unifi_models import BUILD, pick
+from .unifi_models import BUILD, choose, details, remember
 
 log = logging.getLogger("unifi")
 # aresample gives each sound frame an exact time. The browser player of Protect does not start if frames overlap.
@@ -42,14 +42,15 @@ class UnifiCam:
     def __init__(self, cam, host, nvr, folder, rtsp, internal, firmware=None, learned=None):
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
         self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
-        self.platform = pick(cam.c["unifi_model"], cam.has_ptz)[2]
+        self.sysid = choose(cam.c, cam.has_ptz, self.folder)
+        self.model, self.platform, _ = details(self.sysid)
         self.talk, self.talk_port = None, 0
         self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
     def command(self):
         c, ptz = self.cam.c, self.cam.has_ptz
-        sysid, model, platform, fw = pick(c["unifi_model"], ptz)
+        sysid, (model, platform, fw) = self.sysid, details(self.sysid)
         self.version = fw = self.firmware.known.get(platform, fw)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -67,6 +68,7 @@ class UnifiCam:
 
     async def start(self, _bind):
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        remember(self.cam.c, self.sysid, self.folder)
         if self.cam.can_talk:
             self.talk = Talk(self.cam)
             self.talk_port = await self.talk.start()

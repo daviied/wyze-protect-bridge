@@ -69,8 +69,50 @@ MODELS = {                                                    # ID: name, firmwa
 }
 
 
-def pick(choice, ptz):
-    """The ID, name, firmware type and first firmware version. "auto" uses the two models that work best."""
-    sysid = choice if choice in MODELS else AI_PTZ if ptz else G5_PRO
+INSTANT, BULLET, PTZ_2K, PTZ_4K, DOORBELL = "0xa603", "0xa600", "0xa59b", "0xa605", "0xa061"
+# The UniFi camera that is most like each camera: type, place, resolution. All of these have AI.
+CLOSEST = {
+    **dict.fromkeys(("WYZEC1", "WYZEC1-JZ", "WYZE_CAKP2JFUS", "HL_CAM3P", "HL_CAM4", "GW_GC1", "GW_WC", "GW_DUO"), INSTANT),       # small
+    **dict.fromkeys(("WVOD1", "HL_WCO2", "AN_RSCW"), BULLET),                                                                # outdoor
+    **dict.fromkeys(("ME_WCO3", "WYZECP1_JEF", "HL_PAN2", "HL_PAN3", "HL_PANP"), PTZ_2K), "HL_PAN4": PTZ_4K,                  # pan/tilt
+    **dict.fromkeys(("HL_CFL2", "LD_CFP", "HL_BC", "GW_GC2"), G5_PRO),                                                       # light or zoom
+    **dict.fromkeys(("WYZEDB3", "HL_DB2", "GW_BE1", "AN_RDB1", "GW_DBD"), DOORBELL),
+    **dict.fromkeys(("owl", "mini", "hawk"), INSTANT), **dict.fromkeys(("lotus", "doorbell"), DOORBELL),                      # Blink
+}
+
+
+def closest(kind, model, ptz):
+    if kind == "virtual":
+        return AI_PTZ
+    best = CLOSEST.get(model) or (BULLET if kind == "blink" else AI_PTZ if ptz else G5_PRO)
+    if ptz and best not in (PTZ_2K, PTZ_4K, AI_PTZ):
+        return PTZ_2K
+    return INSTANT if best in (PTZ_2K, PTZ_4K) and not ptz else best           # no pan/tilt on this video path
+
+
+def choose(cam, ptz, folder):
+    """The ID to use. In auto mode, a camera that Protect knows keeps its model until the user pushes "Adopt again"."""
+    if cam["unifi_model"] in MODELS:
+        return cam["unifi_model"]
+    try:
+        with open(os.path.join(folder, "model")) as f:
+            choice, sysid = f.read().split()
+        if choice == "auto" and sysid in MODELS:
+            return sysid
+    except FileNotFoundError:
+        if os.path.exists(os.path.join(folder, "client.pem")):                  # from an app version with only two models
+            return AI_PTZ if ptz else G5_PRO
+    except (OSError, ValueError):
+        pass
+    return closest(cam["kind"], cam["model"], ptz)
+
+
+def remember(cam, sysid, folder):
+    with open(os.path.join(folder, "model"), "w") as f:
+        f.write(f"{'auto' if cam['unifi_model'] == 'auto' else 'user'} {sysid}")
+
+
+def details(sysid):
+    """Name, firmware type and first firmware version."""
     name, platform = MODELS[sysid]
-    return sysid, name, platform, FIRMWARE.get(platform, OTHER)
+    return name, platform, FIRMWARE.get(platform, OTHER)

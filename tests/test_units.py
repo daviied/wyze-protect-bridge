@@ -288,12 +288,29 @@ def test_mic_level():
         assert set(np.frombuffer(s.take(3000), "<i2")) == {want}
 
 
-def test_unifi_models():
+def test_unifi_models(tmp_path):
+    from app import models
     from app.config import CAMERA, clean_camera
-    from app.unifi_models import MODELS, pick
-    assert pick("auto", False)[:3] == ("0xa598", "UVC G5 Pro", "sav837gw") and pick("auto", True)[:3] == ("0xa604", "UVC AI PTZ Industrial", "CV25Z")
-    assert pick("0xa602", True)[:3] == ("0xa602", "UVC G6 Dome", "sav539g") and len(MODELS) == 57 == len({v[0] for v in MODELS.values()})
-    assert clean_camera(CAMERA, {"unifi_model": "0xa602"})["unifi_model"] == "0xa602"
+    from app.unifi_models import CLOSEST, MODELS, choose, closest, details, remember
+    name = lambda *a: MODELS[closest(*a)][0]
+    assert name("blink", "owl", False) == "UVC G6 Instant" and name("blink", "catalina", False) == "UVC G6 Bullet"
+    assert name("wyze", "ME_WCO3", True) == "UVC G5 PTZ" and name("wyze", "HL_PAN4", True) == "UVC G6 PTZ" and name("wyze", "WYZEDB3", False) == "UVC Doorbell Lite"
+    assert name("wyze", "NEW", False) == "UVC G5 Pro" and name("wyze", "NEW", True) == name("virtual", "", True) == "UVC AI PTZ Industrial"
+    assert set(models.MODELS) | set(models.NAMES) <= set(CLOSEST) and set(models.BLINK) <= set(CLOSEST) and set(CLOSEST.values()) <= set(MODELS)
+    assert all("PTZ" in name("wyze", m, True) and "PTZ" not in name("wyze", m, False) for m in models.PTZ)
+    assert not any(v[0].startswith("UVC G3") for k, v in MODELS.items() if k in CLOSEST.values()) and len(MODELS) == 57
+    assert details("0xa602")[:2] == ("UVC G6 Dome", "sav539g")
+
+    folder, cam = str(tmp_path), {**CAMERA, "kind": "blink", "model": "owl"}
+    assert choose(cam, False, folder) == "0xa603"                                    # new
+    (tmp_path / "client.pem").write_text("")
+    assert choose(cam, False, folder) == "0xa598"                                    # adopted before the update: no change
+    remember(cam, "0xa598", folder)
+    assert choose(cam, True, folder) == "0xa598"
+    other = clean_camera(cam, {"unifi_model": "0xa602"})
+    assert choose(other, False, folder) == "0xa602"
+    remember(other, "0xa602", folder)
+    assert choose(cam, False, folder) == "0xa603"                                    # back to auto
     with pytest.raises(ValueError):
         clean_camera(CAMERA, {"unifi_model": "0x1234"})
 

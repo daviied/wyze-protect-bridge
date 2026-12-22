@@ -191,8 +191,9 @@ function cam() {
     if (!S.shared) f.append(field('IP address in Protect', {value: e.ip, inputMode: 'decimal', oninput: set('ip')}));
     f.append(pick('Connection to Protect', e.protocol, [['onvif', 'Third-party camera: motion only'], ['unifi', 'UniFi camera: motion and AI']], stay('protocol')));
     if (e.protocol === 'unifi') f.append(el('p.muted', {}, 'Finds people, vehicles and animals. If you change the connection, remove the camera from Protect and adopt it again.'),
-      pick('UniFi model', e.unifi_model, [['auto', c.status?.ptz ? 'Auto (AI PTZ Industrial)' : 'Auto (G5 Pro)'], ...S.unifi_models], set('unifi_model')),
-      el('p.muted', {}, 'Auto works best. The model changes the name and the picture in Protect, not the functions of the camera. If you change it, remove the camera from Protect, push “Adopt again” here, then adopt it.'),
+      pick('UniFi model', e.unifi_model, [['auto', 'Auto' + (c.unifi_auto ? `: ${c.unifi_auto}` : '')], ...S.unifi_models], set('unifi_model')),
+      el('p.muted', {}, 'Auto selects the UniFi camera with AI that is most like this camera. The model changes the name and the picture in Protect, not the functions of the camera. If you change it, remove the camera from Protect, push “Adopt again” here, then adopt it.'),
+      e.unifi_model === 'auto' && c.unifi_now && c.unifi_now !== c.unifi_auto ? el('p.warn', {}, `Protect knows this camera as ${c.unifi_now}. To use ${c.unifi_auto}, remove the camera from Protect, push “Adopt again”, then adopt it.`) : '',
       !S.settings.nvr && el('p.err', {}, 'First set the address of the Protect console in Settings.') || '',
       el('p', {}, 'Find:'), ...Object.entries(FOUND).map(([k, t]) => check(t, e.ai_types.includes(k), ev => {
         e.ai_types = Object.keys(FOUND).filter(x => x === k ? ev.target.checked : e.ai_types.includes(x)); })),

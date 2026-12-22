@@ -86,7 +86,7 @@ If you change the resolution or frame rate, remove the camera from Protect and a
 ## UniFi AI: people, vehicles and animals
 
 Protect accepts only plain motion from third-party (ONVIF) cameras. With **UniFi camera: motion and AI**, Protect sees the camera as a
-UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the objects on the server and sends them to Protect.
+UniFi camera with AI (see UniFi model below). The app finds the objects on the server and sends them to Protect.
 
 1. In **Settings**, type the IP address of the Protect console.
 2. In the camera settings, set **Connection to Protect** to **UniFi camera: motion and AI**.
@@ -100,9 +100,21 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 - Packages and license plates are not possible. Faces work in this app only, see below.
 - **"Update available" in Protect:** push Update in Protect one time. The app saves the version that Protect asks for, and uses it for all
   cameras of this type. No real update occurs. The message comes back when Ubiquiti releases a newer version: push Update again.
-- **UniFi model:** Auto reports a G5 Pro, or an AI PTZ for a pan/tilt camera. You can select a different UniFi model (57 models, G3 to G6) for each
-  camera. The IDs come from Protect. Only the two Auto models were used with a real Protect. If you change the model, remove the camera from Protect,
-  push **Adopt again**, then adopt it. The model does not add functions: a doorbell model has no button, and an LPR model does not read plates.
+- **UniFi model:** Auto selects the UniFi camera with AI that is most like your camera:
+
+  | Camera | UniFi model |
+  |---|---|
+  | Wyze Cam v1 to v4, OG, Window Cam, Duo Cam Pan; Blink Mini, Mini 2 | G6 Instant |
+  | Wyze Solar Cam Pan, Cam Pan v1 to v3, Pan Pro | G5 PTZ |
+  | Wyze Cam Pan v4 | G6 PTZ |
+  | Wyze Cam Outdoor, Battery Cam Pro; other Blink cameras | G6 Bullet |
+  | Wyze floodlights, Bulb Cam, OG Telephoto | G5 Pro |
+  | Doorbells | Doorbell Lite |
+  | Virtual camera; unknown cameras | AI PTZ Industrial, or G5 Pro with no pan/tilt |
+
+  A camera that Protect already knows keeps its model. To change it, remove the camera from Protect, push **Adopt again**, then adopt it. You can also
+  select one of 57 models (G3 to G6) for each camera. The IDs come from Protect. Only the G5 Pro and the AI PTZ were used with a real Protect. The
+  model does not add functions: a doorbell model has no button, and an LPR model does not read plates.
 - The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
 - **Who finds them:** *This server, only during motion* uses much less CPU for a camera that is always live. *Wyze AI* uses the results
   that Wyze gives with its motion events, with no AI load on the server. Turn on AI detection in the Wyze app; some cameras need a Wyze plan.

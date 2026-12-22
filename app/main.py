@@ -14,7 +14,7 @@ from .config import Config, check_password, clean_camera, hash_password, virtual
 from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
 from .onvif import Device, Discovery, direction
-from .unifi_models import MODELS
+from .unifi_models import MODELS, closest
 from .unifi_ai import Firmware, UnifiCam
 from .video import jpeg
 from .wyze import Wyze, WyzeError
@@ -377,6 +377,7 @@ async def logout(req):
 
 @routes.get("/api/state")
 async def state(req):
+    unifi_name = lambda k: MODELS[k][0].removeprefix("UVC ") if k in MODELS else ""
     cfg, m = req.app["cfg"], req.app["m"]
     if not logged_in(req):
         return web.json_response({"setup": not cfg["admin"], "login": bool(cfg["admin"])})
@@ -385,6 +386,8 @@ async def state(req):
     for c in cfg["cameras"]:
         dev = m.devs.get(c["id"])
         cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "",
+                     "unifi_auto": unifi_name(closest(c["kind"], c["model"], m.cams[c["id"]].has_ptz)) if c["id"] in m.cams else "",
+                     "unifi_now": unifi_name(getattr(dev[0], "sysid", "")) if dev else "",
                      "unifi": getattr(dev[0], "state", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
     return web.json_response({
