@@ -6,7 +6,6 @@ from . import models
 from .config import HEIGHTS
 from .schedule import mode_live
 from .sources import BlinkSession, Go2rtcSession, VirtualSession
-from .look import Look
 from .video import Output, Session
 from .wyze import WyzeError
 
@@ -332,6 +331,12 @@ class Camera:
             self.dispose(self.next)
             self.session = self.next = None
 
+    def restart(self):
+        """The user pushed Restart in Protect: connect to the camera again."""
+        self.stop()
+        self.path_no = self.path_fails = self.fails = self.retry_at = 0
+        self.error = ""
+
     def source_changed(self, old):
         keys = ("kind", "mac", "model", "path", "hide_logo") + (() if self.path == "lake" else ("source",))
         return any(old[k] != self.c[k] for k in keys)
@@ -348,9 +353,9 @@ class Camera:
             self.open_output()
         else:
             self.out.motion.sens = c["sensitivity"]
-            if old["image"] != c["image"]:
+            if any(old[k] != c[k] for k in ("image", "osd", "mic", "privacy", "name")):
                 self.out.motion.mute = time.time() + 2      # the change is not motion
-                self.out.look = Look(c["image"], self.out.w, self.out.h)
+                self.out.extras(c)
             if old["source"] != c["source"] and self.session:
                 self.session.send({"resolution": c["source"]})
 

@@ -241,6 +241,53 @@ def test_sound():
     assert len(s.buf) <= Sound.MOST and s.take(100) == b"\1\2" * 100                # old sound goes away, no growing delay
 
 
+def test_overlay():
+    import numpy as np
+    from app.osd import SHOW, Overlay, Privacy, clean, clean_mic, clean_privacy, from_protect
+    w, h = 1280, 720
+    f, n = bytes([120]) * (w * h) + bytes([100]) * (w * h // 2), w * h
+
+    def luma(b):
+        assert len(b) == len(f)
+        return np.frombuffer(b, np.uint8)[:n].reshape(h, w)
+    assert Overlay(clean({}), "Cam", w, h)(f) is f                                   # off costs nothing
+    for place in ("topLeft", "topMiddle", "topRight", "bottomLeft", "bottomMiddle", "bottomRight"):
+        y = luma(Overlay(clean({**dict.fromkeys(SHOW, True), "place": place}), "Cam", w, h)(f, "stats"))
+        rows, cols = np.nonzero(y != 120)
+        assert y.max() > 230 and y.min() < 20 and 200 < cols.max() - cols.min() < 640
+        assert (rows.max() < h / 3) if place.startswith("top") else (rows.min() > h * 2 / 3)
+        mid = (cols.min() + cols.max()) / 2 / w
+        assert mid < .4 if "Left" in place else mid > .6 if "Right" in place else abs(mid - .5) < .02
+    long = Overlay(clean({"name": 1, "size": 100}), "W" * 60, w, h)(f)               # a long name stays in the picture
+    assert (luma(long)[:, -4:] == 120).all()
+
+    one = {"enableDate": 1, "enableLogo": 0, "enableStreamerStatsLevel": 0, "tag": "Porch"}
+    assert from_protect({"_1": one, "enableOverlay": 1, "textScale": 70}) == {
+        "name": True, "tag": "Porch", "date": True, "logo": False, "stats": False, "size": 70}
+    assert not any(from_protect({"_1": one, "enableOverlay": 0})[k] for k in SHOW)
+    assert from_protect({"_1": {"tag": ""}, "overlayLocation": "bottomRight"}) == {"name": False, "place": "bottomRight"} and from_protect({}) == {}
+    assert clean_mic({"level": 400, "on": 0}) == {"level": 100, "on": False}
+
+    zones = clean_privacy([[100, 200, 300, 101], [900, 900, 500, 500]])
+    assert zones == [[100, 200, 300, 101], [900, 900, 100, 100]]
+    y = luma(Privacy(zones, w, h)(f))
+    assert (y[144:217, 128:512] == 16).all() and (y[648:, 1152:] == 16).all() and y[140, 200] == 120 and y[180, 520] == 120
+    for bad in ([[0, 0, 0, 10]], [[1200, 0, 10, 10]]):
+        with pytest.raises(ValueError):
+            clean_privacy(bad)
+
+
+def test_mic_level():
+    import numpy as np
+    from app.video import Sound
+    s = Sound()
+    for level, want in ((100, 1000), (50, 500), (0, 0)):
+        s.level = level
+        s.clear()
+        s.add(np.full(8000, 1000, "<i2").tobytes())
+        assert set(np.frombuffer(s.take(3000), "<i2")) == {want}
+
+
 def test_joins():
     from app.camera import Joins
     j = Joins()

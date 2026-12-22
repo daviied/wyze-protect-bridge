@@ -12,6 +12,7 @@ from .detect import Worker
 from .faces import Faces
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
+from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
 from .onvif import Device, Discovery, direction
 from .unifi_ai import Firmware, UnifiCam
 from .video import jpeg
@@ -668,19 +669,29 @@ async def child_ptz(req):
     return web.json_response({"ok": True})
 
 
-@routes.post("/internal/{key}/image/{id}")
-async def child_image(req):
+FROM_PROTECT = {"image": (NEUTRAL, clean_image), "osd": (OSD, clean_osd), "mic": (MIC, clean_mic)}
+
+
+@routes.post("/internal/{key}/set/{what}/{id}")
+async def child_set(req):
     """Protect sends all its values at each connection. Use only what changed, so it does not replace settings from this app."""
     child(req)
-    cfg, old, new = req.app["cfg"], get_cam(req), await req.json()
-    seen = {**NEUTRAL, **old["image_protect"]}
-    got = clean_image(new, seen)
+    cfg, old, new, what = req.app["cfg"], get_cam(req), await req.json(), req.match_info["what"]
+    neutral, clean = FROM_PROTECT[what]
+    seen = {**neutral, **old[what + "_protect"]}
+    got = clean(new, seen)
     changed = {k: v for k, v in got.items() if v != seen[k]}
     if changed:
-        c = {**clean_camera(old, {"image": changed}), "image_protect": got}
+        c = {**clean_camera(old, {what: changed}), what + "_protect": got}
         cfg["cameras"][cfg["cameras"].index(old)] = c
         cfg.save()
         await req.app["m"].apply(c)
+    return web.json_response({"ok": True})
+
+
+@routes.post("/internal/{key}/restart/{id}")
+async def child_restart(req):
+    child(req).restart()
     return web.json_response({"ok": True})
 
 

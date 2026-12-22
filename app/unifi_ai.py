@@ -44,6 +44,7 @@ class UnifiCam:
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
         self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
         self.platform = (AI_PTZ if cam.has_ptz else G5_PRO)[2]
+        self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
     def command(self):
@@ -57,7 +58,7 @@ class UnifiCam:
                 "--click-to-adopt", f"{self.folder}/token", "--mac", c["vmac"].replace(":", "").upper(), "--ip", self.host,
                 "--bind-source", "--name", c["name"], "--model", model, "--sysid", sysid, "--platform", platform,
                 "--fw-version", fw, "--fw-build", build, "bridge", "--source", f"{self.rtsp}/{c['id']}/main", f"{self.rtsp}/{c['id']}/sub",
-                "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--image-url", f"{self.internal}/image/{c['id']}",
+                "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--set-url", f"{self.internal}/set/{{}}/{c['id']}", "--restart-url", f"{self.internal}/restart/{c['id']}",
                 "--http-bind-address", "127.0.0.1", "--ai-sink-port", str(self.sink), "--ffmpeg-args=" + COPY,
                 "--hi-width", str(HEIGHTS[c["height"]]), "--hi-height", str(c["height"]), "--hi-fps", str(c["fps"]),
                 "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else [])]
@@ -87,6 +88,9 @@ class UnifiCam:
                     self.version = new[1]
                     self.firmware.learn(self.platform, new[1])
                     self.learned(self)
+                if "New from Protect" in line and line not in self.news and len(self.news) < 100:
+                    self.news.add(line)
+                    log.info("%s: %s", self.cam.c["name"], line[line.index("New from Protect"):])
                 fn = re.search(r"Processing \[(\w+)\]", line)
                 if fn and fn[1] != "ubnt_avclient_time":
                     log.info("%s: message from Protect: %s", self.cam.c["name"], fn[1])

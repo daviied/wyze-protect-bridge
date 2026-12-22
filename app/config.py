@@ -3,6 +3,7 @@ import copy, hashlib, hmac, json, os, re, secrets, tempfile
 
 from .look import NEUTRAL, clean as clean_image
 from .models import PATHS
+from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic, clean_privacy
 
 DATA = os.environ.get("DATA_DIR", "/data")
 MODES = ("motion", "schedule", "daynight", "always")
@@ -24,6 +25,7 @@ DEFAULTS = {
 }
 CAMERA = {
     "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
+    "osd": OSD, "osd_protect": {}, "mic": MIC, "mic_protect": {}, "privacy": [],
     "protocol": "onvif", "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
@@ -70,7 +72,9 @@ def clean_camera(old, new):
         if k in new:
             c[k] = bool(new[k])
     if "name" in new:
-        c["name"] = str(new["name"]).strip()[:40] or c["name"]
+        name = str(new["name"]).strip()[:40] or c["name"]
+        if name != c["name"]:
+            c["name"], c["osd"] = name, {**c["osd"], "tag": ""}
     if "ip" in new:
         c["ip"] = str(ipaddress.IPv4Address(new["ip"].strip())) if new["ip"].strip() else ""
     for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun")),
@@ -93,6 +97,12 @@ def clean_camera(old, new):
             c[k] = _int(new[k], lo, hi, k)
     if "image" in new:
         c["image"] = clean_image(new["image"], c["image"])
+    if "osd" in new:
+        c["osd"] = clean_osd(new["osd"], c["osd"])
+    if "mic" in new:
+        c["mic"] = clean_mic(new["mic"], c["mic"])
+    if "privacy" in new:
+        c["privacy"] = clean_privacy(new["privacy"])
     if "ai_types" in new:
         c["ai_types"] = [t for t in CAMERA["ai_types"] if t in new["ai_types"]]
     if "windows" in new:

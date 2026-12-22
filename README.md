@@ -122,6 +122,16 @@ camera. You can turn it off for one camera in the camera settings.
 - The app looks for faces only while there is motion. The face must be about 45 pixels wide in a 1080p picture, so the person must be near.
 - It can make errors. Do not use it for a lock or an alarm. In some places, the law requires that people agree to face identification.
 
+## Text on the video, privacy zones, microphone
+
+- **Overlay:** name, date and time, logo and stats, as on a UniFi camera. Use the overlay settings in Protect (UniFi mode) or in this app. The last
+  change is used. The time zone is `TZ` in the compose file. The logo is the mark of this app. While the camera sleeps, the picture stays black.
+- **Privacy zones:** draw boxes in the camera settings. The app makes these parts black before live view, recording, AI and faces. Protect cannot set
+  them. On a pan/tilt camera, the box does not move with the camera.
+- **Microphone:** Protect can set the volume, or turn it off. First turn on Sound in this app.
+- **Restart in Protect** makes a new connection to the camera.
+- If Protect sends a setting that this app does not know, the log shows its name as `New from Protect`. Texts and secrets are not in the log.
+
 ## Picture settings
 
 Mirror, flip, brightness, contrast, color, hue, sharpness and noise are in the camera settings under **Picture**. The app changes the

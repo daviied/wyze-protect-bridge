@@ -2,11 +2,29 @@
 
 All protocol work is done by protect-camera-bridge (MIT): https://github.com/smitty078/protect-camera-bridge
 """
+import json, re
+
 import aiohttp
 import unifi.main
 from unifi.cams.rtsp import RTSPCam
 
 from .look import NEUTRAL
+from .osd import from_protect
+
+KNOWN = {"ubnt_avclient_time", "ubnt_avclient_hello", "ubnt_avclient_paramAgreement", "ResetIspSettings", "ChangeVideoSettings", "ChangeDeviceSettings",
+         "NetworkStatus", "AnalyticsTest", "ChangeIspSettings", "GetRequest", "UpdateUsernamePassword", "ChangeSmartDetectSettings",
+         "ChangeSmartMotionSettings", "UpdateFirmwareRequest", "Reboot", "ContinuousMove", "GetCurrentPosition"}
+
+
+def outline(v, name=""):
+    """The names and simple values of a message. No long texts and no secrets, because it goes to the log."""
+    if isinstance(v, dict):
+        return {k: outline(x, k) for k, x in v.items()}
+    if isinstance(v, list):
+        return [outline(x, name) for x in v[:4]] + ["..."] * (len(v) > 4)
+    if isinstance(v, str) and (len(v) > 24 or re.search("pass|token|key|secret|user|tag|name|mac", name, re.I)):
+        return "(text)"
+    return v
 
 
 class BridgeCam(RTSPCam):
@@ -16,7 +34,8 @@ class BridgeCam(RTSPCam):
     def add_parser(cls, parser):
         super().add_parser(parser)
         parser.add_argument("--control-url", required=True)
-        parser.add_argument("--image-url", required=True)
+        parser.add_argument("--set-url", required=True)
+        parser.add_argument("--restart-url", required=True)
 
     async def get_feature_flags(self):
         """The bridge always reports 4K. Report the size of the video that this camera sends."""
@@ -56,10 +75,50 @@ class BridgeCam(RTSPCam):
         new = {k: options[k] for k in NEUTRAL if options.get(k) is not None}
         self.image = {**(self.image or {}), **new}
         if new:
-            await self._tell(self.args.image_url, new)
+            await self._tell(self.args.set_url.format("image"), new)
 
     async def get_video_settings(self):
         return dict(self.image or {})                       # repeat the values, so the sliders in Protect stay
+
+    async def process(self, msg):
+        m = json.loads(msg)
+        if m["functionName"] not in KNOWN:
+            self.logger.info("New from Protect: %s %s", m["functionName"], json.dumps(outline(m.get("payload")))[:1500])
+        return await super().process(msg)
+
+    def _answer(self, msg, base):
+        """Real cameras answer with the values that they got. Fixed answers make Protect show the wrong values."""
+        new = msg.get("payload") or {}
+        base["payload"] = {**base["payload"], **{k: v for k, v in new.items() if v is not None}}
+        return base
+
+    async def process_osd_settings(self, msg):
+        if new := from_protect(msg.get("payload") or {}):
+            await self._tell(self.args.set_url.format("osd"), new)
+        return self._answer(msg, await super().process_osd_settings(msg))
+
+    async def process_device_settings(self, msg):
+        return self._answer(msg, await super().process_device_settings(msg))
+
+    async def process_sound_led_settings(self, msg):
+        return self._answer(msg, await super().process_sound_led_settings(msg))
+
+    mic = None
+
+    async def process_video_settings(self, msg):
+        audio = (msg.get("payload") or {}).get("audio") or {}
+        new = {k: audio[p] for p, k in (("enabled", "on"), ("volume", "level")) if audio.get(p) is not None}
+        if new:
+            self.mic = {**(self.mic or {}), **new}
+            await self._tell(self.args.set_url.format("mic"), new)
+        res = await super().process_video_settings(msg)
+        for p, k in (("enabled", "on"), ("volume", "level")):
+            if k in (self.mic or {}):
+                res["payload"]["audio"][p] = self.mic[k]
+        return res
+
+    async def reboot_camera(self):
+        await self._tell(self.args.restart_url, {})
 
     async def ptz_position(self):
         if not self.args.ptz:

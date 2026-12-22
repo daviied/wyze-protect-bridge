@@ -210,6 +210,33 @@ async def flow(main, cfg, ctx, tmp):
             await con.send("ChangeIspSettings", {**isp, "contrast": 60})
             await image(brightness=70, contrast=60, mirror=True)
 
+            # overlay, microphone and time zone from Protect. The answers repeat the values of Protect.
+            def answers(fn):
+                return [m["payload"] for m in con.msgs if m["functionName"] == fn]
+            osd = {"_1": {"enableDate": 1, "enableLogo": 0, "enableStreamerStatsLevel": 1, "tag": "Porch"}, "enableOverlay": 1, "textScale": 60,
+                   "newThing": {"password": "hidden1"}}
+            await con.send("ChangeOsdSettings", osd)
+
+            async def answered():
+                return answers("ChangeOsdSettings")
+            got = (await until(answered, 5, "overlay answer"))[-1]
+            assert got["_1"] == osd["_1"] and got["textScale"] == 60
+            assert {k: v for k, v in vc.c["osd"].items() if k != "place"} == {"name": True, "date": True, "logo": False, "stats": True, "size": 60, "tag": "Porch"}
+            assert vc.out.overlay.on
+            news = str(runner.app["m"].devs[cid][0].news)
+            assert "newThing" in news and "hidden1" not in news and "Porch" not in news
+            await call("PUT", f"cameras/{cid}", {"osd": {"date": False}, "privacy": [[0, 0, 100, 100]]})
+            await con.send("ChangeOsdSettings", osd)                                # the same again: the change in the app stays
+            await con.send("ChangeVideoSettings", {"audio": {"enabled": True, "volume": 40}})
+            await con.send("ChangeDeviceSettings", {"name": "Porch", "timezone": "CST6CDT"})
+
+            async def zone():
+                return answers("ChangeDeviceSettings")
+            assert (await until(zone, 5, "time zone"))[-1]["timezone"] == "CST6CDT"
+            assert answers("ChangeVideoSettings")[-1]["audio"]["volume"] == 40 and vc.out.sound.level == 40
+            assert vc.c["osd"]["date"] is False and vc.out.slot[vc.out.w - 1] == 16 != vc.out.slot[0]      # the picture is mirrored
+            await call("PUT", f"cameras/{cid}", {"osd": {"name": False, "stats": False}, "privacy": []})
+
             # zones: a new motion zone reaches the app, and a person counts only in the detection zone (right half)
             right = [500, 0, 1000, 0, 1000, 1000, 500, 1000]
             await call("PUT", f"cameras/{cid}", {"image": {"mirror": False}})

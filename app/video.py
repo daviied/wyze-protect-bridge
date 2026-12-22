@@ -7,6 +7,7 @@ import io, json, logging, os, struct, subprocess, sys, threading, time
 import numpy as np
 
 from .look import Look
+from .osd import Overlay, Privacy
 
 log = logging.getLogger("video")
 RECEIVER = os.environ.get("RECEIVER_CMD", "").split() or [sys.executable, "-m", "app.receiver"]
@@ -175,7 +176,7 @@ class Sound:
     RATE, START, MOST = 16000, 3200, 16000                   # bytes: start with 0.1 s in the buffer, keep 0.5 s at most
 
     def __init__(self):
-        self.buf, self.on, self.lock = bytearray(), False, threading.Lock()
+        self.buf, self.on, self.lock, self.level = bytearray(), False, threading.Lock(), 100
 
     def add(self, pcm):
         with self.lock:
@@ -191,7 +192,9 @@ class Sound:
                 return bytes(n)
             out = bytes(self.buf[:n])
             del self.buf[:n]
+        if self.level == 100:
             return out
+        return (np.frombuffer(out, "<i2") * (self.level / 100)).astype("<i2").tobytes()
 
     def clear(self):
         with self.lock:
@@ -209,9 +212,22 @@ class Output:
         # Protect believes that each UniFi camera has a microphone. Its browser player waits for sound, and freezes if there is none.
         self.track, self.sound = cam["sound"] or cam["protocol"] == "unifi", Sound()
         self.zones = None                         # motion zones from Protect
-        self.motion, self.look = Motion(cam["sensitivity"]), Look(cam["image"], self.w, self.h)
+        self.motion = Motion(cam["sensitivity"])
+        self.got, self.stats = [], ""
+        self.extras(cam)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
+
+    def extras(self, cam):
+        look = Look(cam["image"], self.w, self.h)
+        # Change both at the same time. If not, a flip can show a hidden part for one picture.
+        self.view = look, Privacy([look.box(z) for z in cam["privacy"]], self.w, self.h)
+        self.overlay = Overlay(cam["osd"], cam["name"], self.w, self.h)
+        self.sound.level = cam["mic"]["level"] if cam["mic"]["on"] else 0
+
+    @property
+    def look(self):
+        return self.view[0]
 
     def select(self, session, sensitivity):
         """Show the frames of this session only. None = black."""
@@ -225,7 +241,13 @@ class Output:
     def frame(self, session, data):
         if session is not self.source:
             return
-        data = self.look(data)
+        look, privacy = self.view
+        data = privacy(look(data))
+        if self.overlay.c["stats"]:
+            now = time.time()
+            self.got = [t for t in self.got if now - t < 5] + [now]
+            if len(self.got) > 1 and int(now) != int(self.got[-2]):
+                self.stats = f"{self.w}x{self.h}   {(len(self.got) - 1) / (now - self.got[0]):.0f} fps   {self.rate / 1000:.1f} Mbit/s"
         self.slot, self.t = data, time.time()
         if zones := self.motion.check(data, self.w, self.h, zones=self.zones):
             self.on_motion(zones)
@@ -240,7 +262,7 @@ class Output:
 
     def current(self):
         slot = self.slot
-        return slot if slot is not None and time.time() - self.t < STALE else self.black
+        return self.overlay(slot, self.stats) if slot is not None and time.time() - self.t < STALE else self.black
 
     def _cmd(self, audio=None):
         g = str(self.fps)                                    # a key picture each second: live view opens faster

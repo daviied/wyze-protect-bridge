@@ -58,6 +58,7 @@ function gate() {
 
 const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
 const FOUND = {person: 'Person', vehicle: 'Vehicle', animal: 'Animal'};
+const PLACES = [['topLeft', 'Top left'], ['topMiddle', 'Top middle'], ['topRight', 'Top right'], ['bottomLeft', 'Bottom left'], ['bottomMiddle', 'Bottom middle'], ['bottomRight', 'Bottom right']];
 const LOOK = {brightness: 'Brightness', contrast: 'Contrast', saturation: 'Color', hue: 'Hue', sharpness: 'Sharpness', denoise: 'Less noise'};
 const UNIFI = {adopt: 'Ready. Open Protect and adopt this camera (UniFi camera, not third-party).', rejected: 'Protect rejected the login. Remove the camera from Protect, then push “Adopt again”.',
   connecting: 'Connecting to Protect…', connected: 'Connected to Protect.', stopped: 'The connection to Protect stopped. The app tries again.'};
@@ -158,7 +159,25 @@ function cam() {
     }) : btn('Connect an account', () => go('set')));
     return r;
   }
+  /* Zones are saved for the picture before the flips, so they stay on the same place if the user flips the picture. */
+  function privacy() {
+    const turn = ([x, y, w, h]) => [e.image.mirror ? 1000 - x - w : x, e.image.flip ? 1000 - y - h : y, w, h], pc = v => v / 10 + '%';
+    const pad = el('div.pad', {}, el('img.shot', {src: `/api/cameras/${c.id}/frame.jpg?${Date.now()}`, alt: 'Camera picture', draggable: false})), list = el('div.row');
+    const box = z => { const [x, y, w, h] = turn(z), d = el('div.zone'); Object.assign(d.style, {left: pc(x), top: pc(y), width: pc(w), height: pc(h)}); return d; };
+    const draw = () => { pad.querySelectorAll('.zone').forEach(x => x.remove()); pad.append(...e.privacy.map(box));
+      list.replaceChildren(...e.privacy.map((z, i) => el('button.del', {type: 'button', onclick: () => { e.privacy.splice(i, 1); draw(); }}, `Remove zone ${i + 1}`))); };
+    const at = ev => { const r = pad.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height].map(v => Math.round(1000 * Math.min(1, Math.max(0, v)))); };
+    let from, ghost;
+    const area = ev => { const [a, b] = at(ev); return turn([Math.min(a, from[0]), Math.min(b, from[1]), Math.abs(a - from[0]), Math.abs(b - from[1])]); };
+    pad.onpointerdown = ev => { if (e.privacy.length >= 12) return toast('12 zones at most'); from = at(ev); pad.setPointerCapture(ev.pointerId); };
+    pad.onpointermove = ev => { if (from) { ghost?.remove(); pad.append(ghost = box(area(ev))); } };
+    pad.onpointerup = ev => { if (!from) return; const z = area(ev); from = null; ghost?.remove(); if (z[2] > 15 && z[3] > 15) e.privacy.push(z); draw(); };
+    pad.onpointercancel = () => { from = null; draw(); };
+    draw();
+    return el('div', {}, el('h3', {}, 'Privacy zones'), el('p.muted', {}, 'Draw a box on the picture. That part is black in live view, in recordings and for the AI. Then push Save.' + (c.status?.ptz ? ' The box does not move with the camera.' : '')), pad, list);
+  }
   function form() {
+    e.osd = {...e.osd}; e.mic = {...e.mic};
     const f = el('div.card'), again = () => f.replaceWith(form()), stay = k => ev => { set(k)(ev); again(); },
       look = k => ev => { const t = ev.target; e.image[k] = t.type === 'checkbox' ? t.checked : Number(t.value); };
     f.append(el('h2', {}, 'Camera settings'), check('Camera on', e.enabled, set('enabled')),
@@ -205,6 +224,11 @@ function cam() {
       el('div.two', {}, Object.entries(LOOK).map(([k, t]) => field(t, {type: 'range', min: 0, max: 100, value: e.image[k], oninput: look(k)}))),
       el('p.muted', {}, 'The middle is no change.' + (e.protocol === 'unifi' ? ' You can also use the image settings in Protect. The last change is used.' : '')),
       el('div.row', {}, btn('Reset picture', () => { e.image = {mirror: false, flip: false, ...Object.fromEntries(Object.keys(LOOK).map(k => [k, 50]))}; again(); })),
+      el('h3', {}, 'Text on the video'), el('div.two', {}, [['name', 'Name'], ['date', 'Date and time'], ['logo', 'Logo'], ['stats', 'Stats']].map(([k, t]) => check(t, e.osd[k], ev => e.osd[k] = ev.target.checked))),
+      pick('Position', e.osd.place, PLACES, ev => e.osd.place = ev.target.value),
+      field('Size', {type: 'range', min: 0, max: 100, value: e.osd.size, oninput: ev => e.osd.size = Number(ev.target.value)}),
+      e.protocol === 'unifi' ? el('p.muted', {}, 'You can also use the overlay settings in Protect. The last change is used.') : '',
+      privacy(),
       el('h3', {}, 'Quality'), c.kind !== 'wyze' ? '' : pick('Video path', e.path, ['auto', 'local', 'webrtc', 'lake'].map(x => [x, PATH[x]]), set('path')),
       c.kind !== 'wyze' ? '' : pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
@@ -212,6 +236,7 @@ function cam() {
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
       S.faces ? check('Tell me who is there (faces)', e.faces, set('faces')) : '',
       check('Sound', e.sound, set('sound')), el('p.muted', {}, 'Also records sound. In some places, the law requires that people agree to this.'),
+      field('Microphone volume', {type: 'range', min: 0, max: 100, value: e.mic.on ? e.mic.level : 0, oninput: ev => e.mic = {on: Number(ev.target.value) > 0, level: Number(ev.target.value) || e.mic.level}}),
       c.kind !== 'blink' ? '' : check('Hide the Blink logo (blurs that corner)', e.hide_logo, set('hide_logo')),
       el('p.muted', {}, 'If you change the Protect resolution or frame rate, remove the camera from Protect and adopt it again.'),
       el('div.row.between', {}, btn('Save', async () => { await api('cameras/' + c.id, 'PUT', e); await go('cam', c.id); }, 'pri', 'Saved'),

@@ -34,3 +34,4 @@ code{font-size:.95em;overflow-wrap:anywhere;user-select:all}
 
 .who{display:flex;gap:12px;align-items:center}.who>div{flex:1;min-width:0}.face{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}
 .people input{width:100%;max-width:100%;box-sizing:border-box;margin:4px 0}
+.pad{position:relative;touch-action:none;cursor:crosshair;user-select:none;overflow:hidden;margin:8px 0}.pad img{pointer-events:none}.zone{position:absolute;background:#000b;border:2px solid var(--acc)}
