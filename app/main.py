@@ -14,6 +14,7 @@ from .config import Config, check_password, clean_camera, hash_password, virtual
 from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
 from .onvif import Device, Discovery, direction
+from .unifi_models import MODELS
 from .unifi_ai import Firmware, UnifiCam
 from .video import jpeg
 from .wyze import Wyze, WyzeError
@@ -106,7 +107,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.has_ptz)
+            return ("unifi", c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.has_ptz, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):
@@ -371,7 +372,7 @@ async def state(req):
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
         "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"]},
-        "faces": cfg["faces"],
+        "faces": cfg["faces"], "unifi_models": [[k, v[0].removeprefix("UVC ")] for k, v in MODELS.items()],
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
 

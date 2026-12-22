@@ -288,6 +288,16 @@ def test_mic_level():
         assert set(np.frombuffer(s.take(3000), "<i2")) == {want}
 
 
+def test_unifi_models():
+    from app.config import CAMERA, clean_camera
+    from app.unifi_models import MODELS, pick
+    assert pick("auto", False)[:3] == ("0xa598", "UVC G5 Pro", "sav837gw") and pick("auto", True)[:3] == ("0xa604", "UVC AI PTZ Industrial", "CV25Z")
+    assert pick("0xa602", True)[:3] == ("0xa602", "UVC G6 Dome", "sav539g") and len(MODELS) == 57 == len({v[0] for v in MODELS.values()})
+    assert clean_camera(CAMERA, {"unifi_model": "0xa602"})["unifi_model"] == "0xa602"
+    with pytest.raises(ValueError):
+        clean_camera(CAMERA, {"unifi_model": "0x1234"})
+
+
 def test_joins():
     from app.camera import Joins
     j = Joins()

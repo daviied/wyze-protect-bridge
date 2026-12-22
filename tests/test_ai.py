@@ -296,6 +296,15 @@ async def flow(main, cfg, ctx, tmp):
             dev.again()
             await until(version, 20, "the version after a restart")
 
+            # a model that the user selected
+            await call("PUT", f"cameras/{cid}", {"unifi_model": "0xa602"})
+
+            async def model():
+                return con.headers.get("camera-model") == "0xa602" or None
+            await until(model, 20, "the selected model")
+            hello = [m["payload"] for m in con.msgs if m["functionName"] == "ubnt_avclient_hello"][-1]
+            assert (hello["model"], hello["sysid"], hello["platform"]) == ("UVC G6 Dome", 0xa602, "sav539g")
+
             # adopt again: the old identity is gone
             await call("POST", f"cameras/{cid}/readopt")
             await until(lambda: unifi("adopt"), 20, "adopt again")

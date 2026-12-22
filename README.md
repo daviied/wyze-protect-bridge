@@ -100,6 +100,9 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 - Packages and license plates are not possible. Faces work in this app only, see below.
 - **"Update available" in Protect:** push Update in Protect one time. The app saves the version that Protect asks for, and uses it for all
   cameras of this type. No real update occurs. The message comes back when Ubiquiti releases a newer version: push Update again.
+- **UniFi model:** Auto reports a G5 Pro, or an AI PTZ for a pan/tilt camera. You can select a different UniFi model (57 models, G3 to G6) for each
+  camera. The IDs come from Protect. Only the two Auto models were used with a real Protect. If you change the model, remove the camera from Protect,
+  push **Adopt again**, then adopt it. The model does not add functions: a doorbell model has no button, and an LPR model does not read plates.
 - The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
 - **Who finds them:** *This server, only during motion* uses much less CPU for a camera that is always live. *Wyze AI* uses the results
   that Wyze gives with its motion events, with no AI load on the server. Turn on AI detection in the Wyze app; some cameras need a Wyze plan.
@@ -166,7 +169,7 @@ internet stops. Login and Wyze motion events use the cloud.
 | `TZ` | `UTC` | First time zone. You can change it in the app |
 | `LAN_GATEWAY` | – | Router. Necessary if Protect is on a different subnet |
 | `RTSP_PORT` | `8554` | RTSP port |
-| `G5PRO_FIRMWARE`, `AIPTZ_FIRMWARE` | `5.5.45`, `5.3.95` | Firmware version that Protect sees (UniFi AI) |
+| `G5PRO_FIRMWARE`, `AIPTZ_FIRMWARE` | `5.6.29`, `5.6.27` | Firmware version that Protect sees (UniFi AI) |
 | `LOG_LEVEL` | `INFO` | `DEBUG` also shows Agora SDK messages |
 | `NET_MODE` | – | `shared`: no camera IP addresses. ONVIF uses ports 8081, 8082… on `HOST_IP`. Protect then accepts only one camera |
 

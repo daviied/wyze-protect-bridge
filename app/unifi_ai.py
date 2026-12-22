@@ -2,11 +2,9 @@
 import asyncio, json, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
+from .unifi_models import BUILD, pick
 
 log = logging.getLogger("unifi")
-# Protect knows a camera model by these values. The firmware must not be newer than the newest one in Protect's list.
-G5_PRO = ("UVC G5 Pro", "0xa598", "sav837gw", os.environ.get("G5PRO_FIRMWARE", "5.5.45"), "92ebf37.260724.1639")
-AI_PTZ = ("UVC AI PTZ Industrial", "0xa604", "CV25Z", os.environ.get("AIPTZ_FIRMWARE", "5.3.95"), "92ebf37.260724.1639")
 # aresample gives each sound frame an exact time. The browser player of Protect does not start if frames overlap.
 # Do not add max_interleave_delta here: FLV stops if a picture is written before the first sound, which starts below zero.
 COPY = ("-c:v copy -c:a aac -b:a 32k -ar 16000 -af aresample=async=100:min_hard_comp=1.0 -flush_packets 1")
@@ -43,13 +41,13 @@ class UnifiCam:
     def __init__(self, cam, host, nvr, folder, rtsp, internal, firmware=None, learned=None):
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
         self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
-        self.platform = (AI_PTZ if cam.has_ptz else G5_PRO)[2]
+        self.platform = pick(cam.c["unifi_model"], cam.has_ptz)[2]
         self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
     def command(self):
         c, ptz = self.cam.c, self.cam.has_ptz
-        model, sysid, platform, fw, build = AI_PTZ if ptz else G5_PRO
+        sysid, model, platform, fw = pick(c["unifi_model"], ptz)
         self.version = fw = self.firmware.known.get(platform, fw)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -57,7 +55,7 @@ class UnifiCam:
         return [sys.executable, "-m", "app.protect_cam", "--host", self.nvr, "--cert", f"{self.folder}/client.pem",
                 "--click-to-adopt", f"{self.folder}/token", "--mac", c["vmac"].replace(":", "").upper(), "--ip", self.host,
                 "--bind-source", "--name", c["name"], "--model", model, "--sysid", sysid, "--platform", platform,
-                "--fw-version", fw, "--fw-build", build, "bridge", "--source", f"{self.rtsp}/{c['id']}/main", f"{self.rtsp}/{c['id']}/sub",
+                "--fw-version", fw, "--fw-build", BUILD, "bridge", "--source", f"{self.rtsp}/{c['id']}/main", f"{self.rtsp}/{c['id']}/sub",
                 "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--set-url", f"{self.internal}/set/{{}}/{c['id']}", "--restart-url", f"{self.internal}/restart/{c['id']}",
                 "--http-bind-address", "127.0.0.1", "--ai-sink-port", str(self.sink), "--ffmpeg-args=" + COPY,
                 "--hi-width", str(HEIGHTS[c["height"]]), "--hi-height", str(c["height"]), "--hi-fps", str(c["fps"]),
