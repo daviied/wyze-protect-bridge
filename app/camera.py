@@ -80,6 +80,8 @@ class Camera:
         self.live_seconds, self.live_day, self.tick_at = 0, "", 0
         self.ptz_cmd = self.turning = None
         self.starting = None
+        self.battery, self.spots = None, []         # battery level, saved positions
+        self.light_off = None                       # the task that turns the light off
         self.zones, self.zone_until = None, {}  # motion zones from Protect, and until when each one has motion
         self.loop = asyncio.get_running_loop()
         self.open_output()
@@ -215,7 +217,7 @@ class Camera:
         if path == "blink":
             return BlinkSession(await self.blink.stream(mac), w, h, frame, self.c["hide_logo"], hear)
         if path == "lake":
-            return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"]}, w, h, frame, hear)
+            return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"], "talk": self.can_talk}, w, h, frame, hear)
         if path == "webrtc":
             data = await self.wyze.signaling(mac, model)
             key = secrets.token_urlsafe(24)
@@ -331,6 +333,56 @@ class Camera:
             self.dispose(self.next)
             self.session = self.next = None
 
+    # ---- light, positions and talk
+    @property
+    def has_light(self):
+        return self.c["kind"] == "wyze" and self.c["model"] in models.LIGHT
+
+    @property
+    def can_talk(self):
+        return self.c["talk"] and models.info(self.c["model"], self.c["kind"])["talk"]
+
+    async def light(self, seconds):
+        """Turn the light on for this time. 0 = off. It never stays on, because it empties the battery."""
+        if not self.has_light:
+            raise ValueError("This camera has no light that the app can use")
+        old, self.light_off = self.light_off, None
+        if old:
+            old.cancel()
+        try:
+            await self.wyze.light(self.c["mac"], self.c["model"], seconds > 0)
+        except WyzeError:
+            if old:                                           # the light can still be on
+                self.light_off = asyncio.create_task(self._light_off(5))
+            raise
+        self.out.motion.mute = time.time() + 3
+        if seconds > 0:
+            self.light_off = asyncio.create_task(self._light_off(min(seconds, 900)))
+
+    async def _light_off(self, seconds):
+        try:
+            await asyncio.sleep(seconds)
+        finally:                                              # also if the app stops
+            if self.light_off is asyncio.current_task():
+                self.light_off = None
+                for wait in (2, 10, 0):
+                    try:
+                        await self.wyze.light(self.c["mac"], self.c["model"], False)
+                        break
+                    except WyzeError as e:
+                        log.warning("%s: the light did not turn off: %s", self.c["name"], e)
+                        await asyncio.sleep(wait)
+
+    def go_to(self, n):
+        if not (self.path == "lake" and 0 <= n < len(self.spots)):
+            raise ValueError("This position is not known")
+        self.ptz("set-position", {k: self.spots[n][k] for k in ("horizontal", "vertical")})
+
+    def speak(self, part):
+        """Sound for the speaker: 16 kHz, base64. Empty = the end."""
+        if self.session and self.session.first and self.path == "lake":
+            self.session.send({"speak": part})
+
     def restart(self):
         """The user pushed Restart in Protect: connect to the camera again."""
         self.stop()
@@ -347,6 +399,8 @@ class Camera:
             self.stop()
             self.path_no = self.path_fails = self.fails = self.retry_at = 0
             self.error = ""
+        elif old["talk"] != c["talk"]:
+            self.stop()                                       # the next session has the speaker
         if any(old[k] != c[k] for k in OUTPUT_KEYS):
             self.stop()
             await self.loop.run_in_executor(None, self.out.close)
@@ -360,6 +414,10 @@ class Camera:
                 self.session.send({"resolution": c["source"]})
 
     async def close(self):
+        if self.light_off:
+            task = self.light_off
+            task.cancel()
+            await asyncio.wait([task], timeout=6)
         self.stop()
         await self.loop.run_in_executor(None, self.out.close)
 
@@ -372,5 +430,6 @@ class Camera:
         state = "live" if self.out.live else "sleep" if self.reason == "sleep" else "waking"
         return {"state": state, "reason": self.reason, "motion": self.flag, "error": self.error,
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
-                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "damaged": self.damaged(),
+                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "battery": self.battery, "lit": bool(self.light_off),
+                "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else ""}

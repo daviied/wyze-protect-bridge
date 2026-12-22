@@ -2,6 +2,7 @@
 import asyncio, json, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
+from .talk import Talk
 from .unifi_models import BUILD, pick
 
 log = logging.getLogger("unifi")
@@ -42,6 +43,7 @@ class UnifiCam:
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
         self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
         self.platform = pick(cam.c["unifi_model"], cam.has_ptz)[2]
+        self.talk, self.talk_port = None, 0
         self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
@@ -59,10 +61,15 @@ class UnifiCam:
                 "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--set-url", f"{self.internal}/set/{{}}/{c['id']}", "--restart-url", f"{self.internal}/restart/{c['id']}",
                 "--http-bind-address", "127.0.0.1", "--ai-sink-port", str(self.sink), "--ffmpeg-args=" + COPY,
                 "--hi-width", str(HEIGHTS[c["height"]]), "--hi-height", str(c["height"]), "--hi-fps", str(c["fps"]),
-                "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else [])]
+                "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else []),
+                *(["--spotlight", "--light-url", f"{self.internal}/light/{c['id']}"] if self.cam.has_light else []),
+                *(["--speaker", "--talk-port", str(self.talk_port)] if self.talk_port else [])]
 
     async def start(self, _bind):
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        if self.cam.can_talk:
+            self.talk = Talk(self.cam)
+            self.talk_port = await self.talk.start()
         self.task = asyncio.create_task(self._run())
 
     async def _run(self):
@@ -107,6 +114,8 @@ class UnifiCam:
             self.proc.terminate()
 
     async def stop(self):
+        if self.talk:
+            self.talk.close()
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)

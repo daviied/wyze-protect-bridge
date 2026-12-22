@@ -22,6 +22,8 @@ MODELS = {                                                   # model: (name, pat
 }
 PTZ = {"ME_WCO3": "lake", "HL_PAN4": "lake",                # pan/tilt, and the path that its commands use
        "WYZECP1_JEF": "local", "HL_PAN2": "local", "HL_PAN3": "local", "HL_PANP": "local"}
+LIGHT = {"ME_WCO3": "spotlight", "HL_PAN4": "spotlight", "AN_RSCW": "spotlight", "LD_CFP": "floodlight"}      # from wyzeapy
+LEVEL = {"ME_WCO3", "AN_RSCW"}                               # tell the battery level
 NAMES = {"AN_RSCW": "Battery Cam Pro", "GW_WC": "Window Cam"}   # no known video path: the app tries each one
 BATTERY = {"ME_WCO3", "HL_WCO2", "WVOD1", "AN_RSCW", "AN_RDB1"}
 NOTES = {"AN_RSCW": "No known video path", "GW_WC": "No known video path",
@@ -41,6 +43,7 @@ BLINK = {"owl": "Mini", "hawk": "Mini 2", "lotus": "Doorbell", "doorbell": "Door
 
 def info(model, kind="wyze"):
     if kind == "blink":
-        return {"model_name": "Blink " + BLINK.get(model, model), "paths": ["blink"], "note": ""}
+        return {"model_name": "Blink " + BLINK.get(model, model), "paths": ["blink"], "note": "", "light": False, "talk": False}
     note = NOTES.get(model) or ("" if model in MODELS else "Unknown model. The app tries each video path")
-    return {"model_name": MODELS.get(model, (NAMES.get(model, model),))[0], "paths": list(paths(model)), "note": note}
+    return {"model_name": MODELS.get(model, (NAMES.get(model, model),))[0], "paths": list(paths(model)), "note": note,
+            "light": kind == "wyze" and model in LIGHT, "talk": kind == "wyze" and "lake" in paths(model) and model in MODELS}

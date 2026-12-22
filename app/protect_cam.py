@@ -2,7 +2,7 @@
 
 All protocol work is done by protect-camera-bridge (MIT): https://github.com/smitty078/protect-camera-bridge
 """
-import json, re
+import asyncio, json, re
 
 import aiohttp
 import unifi.main
@@ -36,6 +36,9 @@ class BridgeCam(RTSPCam):
         parser.add_argument("--control-url", required=True)
         parser.add_argument("--set-url", required=True)
         parser.add_argument("--restart-url", required=True)
+        parser.add_argument("--spotlight", action="store_true")
+        parser.add_argument("--light-url", default="")
+        parser.add_argument("--talk-port", type=int, default=0)
 
     async def get_feature_flags(self):
         """The bridge always reports 4K. Report the size of the video that this camera sends."""
@@ -119,6 +122,35 @@ class BridgeCam(RTSPCam):
 
     async def reboot_camera(self):
         await self._tell(self.args.restart_url, {})
+
+    async def spotlight(self, duration_s):
+        if self.args.light_url:
+            await self._tell(self.args.light_url, {"seconds": duration_s or 30})
+
+    async def ptz_preset(self, payload):
+        item = payload.get("item") or (payload.get("items") or [{}])[0] or {}
+        n = payload.get("index", item.get("index"))
+        if payload.get("function") == "Home" or (str(payload.get("action", "")).lower() == "go" and isinstance(n, int)):
+            home = payload.get("function") == "Home" or n < 0                      # -1 = Home in Protect
+            await self._tell(self.args.control_url, {"spot": 0 if home else n})
+
+    talk = None
+
+    async def _start_talkback_listener(self, port):
+        """Send the voice to the app. Each camera has its own address, so all can use the same port."""
+        if self.talk or not self.args.talk_port:
+            return
+        loop, to = asyncio.get_running_loop(), ("127.0.0.1", self.args.talk_port)
+        out, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
+
+        class In(asyncio.DatagramProtocol):
+            def datagram_received(self, data, addr):
+                out.sendto(data, to)
+        try:
+            self.talk, _ = await loop.create_datagram_endpoint(In, local_addr=(self.args.ip, port))
+        except OSError as e:
+            out.close()
+            self.logger.warning("Talk is not possible: %s", e)
 
     async def ptz_position(self):
         if not self.args.ptz:

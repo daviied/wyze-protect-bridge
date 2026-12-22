@@ -75,7 +75,7 @@ function info(c) {
     c.unifi && el(c.unifi === 'connected' ? 'p.muted' : 'p.warn', {}, UNIFI[c.unifi]),
     s && s.damaged > 2 && el('p.warn', {}, `${s.damaged}% of the pictures from Blink have lost data. The app hides them. Move the camera nearer to the Wi-Fi router.`),
     s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
-    s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}`)];
+    s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}` + (s.battery != null ? ` · Battery ${s.battery}%` : ''))];
 }
 const accounts = () => S.account.ready || S.blink.ready;
 const shot = c => el('img.shot', {alt: 'Picture from ' + c.name, src: c.status ? `/api/cameras/${c.id}/frame.jpg?${Date.now()}` : '/black.svg'});
@@ -133,19 +133,25 @@ function cam() {
     x.onkeydown = ev => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.repeat) { ev.preventDefault(); down = true; send(d); } };
     x.onkeyup = x.onblur = stop; return x;
   };
+  const spots = el('div.row'), show = s => spots.replaceChildren(...(s?.spots || []).map((t, n) => btn(t, () => api(`cameras/${c.id}/position`, 'POST', {n}), '', 'The camera moves')));
+  show(c.status);
   main.append(btn('← Cameras', () => go('cams')), el('div.grid', {style: 'margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start'},
     el('div.card.cam', {}, img, el('h2', {}, c.name), b, i,
       c.status && c.status.ptz && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
         el('i'), P('down', '▼', 'Tilt down'), el('i')),
+      spots,
       c.status && el('div.row', {}, btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), 'pri', 'Waking the camera'),
         btn('Sleep', () => api(`cameras/${c.id}/sleep`, 'POST'), '', 'Back to the set mode'),
+        c.light && btn('Light on (1 min)', () => api(`cameras/${c.id}/light`, 'POST', {seconds: 60}), '', 'Light on'),
+        c.light && btn('Light off', () => api(`cameras/${c.id}/light`, 'POST', {seconds: 0}), '', 'Light off'),
         btn('Test motion', () => api(`cameras/${c.id}/test-motion`, 'POST'), '', 'Motion sent to Protect'))),
     form(), c.kind === 'virtual' && real()));
   let busy = false;
   every(700, () => { if (busy || !c.status) return; busy = true; const n = new Image();
     n.onload = () => { img.src = n.src; busy = false; }; n.onerror = () => busy = false; n.src = shot(c).src; });
   every(2500, async () => { await load(); const n = S && S.cameras && S.cameras.find(x => x.id === camId); if (!n || view !== 'cam') return;
-    b.replaceChildren(...badges(n).filter(Boolean)); i.replaceChildren(...info(n).filter(Boolean)); });
+    b.replaceChildren(...badges(n).filter(Boolean)); i.replaceChildren(...info(n).filter(Boolean));
+    if ((n.status?.spots || []).length !== spots.children.length) show(n.status); });
 
   function real() {
     const r = el('div.card', {}, el('h2', {}, 'Replace with a real camera'),
@@ -238,6 +244,8 @@ function cam() {
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
       S.faces ? check('Tell me who is there (faces)', e.faces, set('faces')) : '',
       check('Sound', e.sound, set('sound')), el('p.muted', {}, 'Also records sound. In some places, the law requires that people agree to this.'),
+      c.talk && e.protocol === 'unifi' ? check('Two-way talk (test)', e.talk, set('talk')) : '',
+      c.talk && e.protocol === 'unifi' ? el('p.muted', {}, 'Adds the talk button in Protect. It is not known if this camera plays the sound. Turn it off if you have problems.') : '',
       field('Microphone volume', {type: 'range', min: 0, max: 100, value: e.mic.on ? e.mic.level : 0, oninput: ev => e.mic = {on: Number(ev.target.value) > 0, level: Number(ev.target.value) || e.mic.level}}),
       c.kind !== 'blink' ? '' : check('Hide the Blink logo (blurs that corner)', e.hide_logo, set('hide_logo')),
       el('p.muted', {}, 'If you change the Protect resolution or frame rate, remove the camera from Protect and adopt it again.'),

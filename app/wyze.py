@@ -9,10 +9,13 @@ from urllib.parse import unquote
 import aiohttp
 
 log = logging.getLogger("wyze")
+from .models import LIGHT
+
 AUTH = "https://auth-prod.api.wyze.com"
 APP = "https://api.wyzecam.com/app"
 CLOUD = "https://app-core.cloud.wyze.com/app"
 WEB = "https://app.wyzecam.com/app"
+DEVICE = "https://devicemgmt-service-beta.wyze.com/device-management/api"
 VER = "3.6.5.5"
 APP_ID, APP_SECRET = "9319141212m2ik", "wyze_app_secret_key_132"
 WEB_ID, WEB_SECRET = "strv_e7f78e9e7738dc50", "gbJojEBViLklgwyyDikx5ztSvKBXI5oU"
@@ -183,6 +186,43 @@ class Wyze:
                     raise
                 if self.token == token:
                     self.expires = 0
+
+    async def _device(self, path, mac, model, capability):
+        async def call(token):
+            now = int(time.time() * 1000)
+            return await self._post(DEVICE + path, {"authorization": token, "User-Agent": "wyze-protect-bridge"}, {
+                "capabilities": [capability], "nonce": now, "transactionId": uuid.uuid4().hex,
+                "targetInfo": {"id": mac, "productModel": model, "type": "DEVICE"}})
+        return await self._auth(call)
+
+    async def light(self, mac, model, on):
+        name = LIGHT[model]
+        await self._device("/action/run_action", mac, model, {
+            "iid": 5 if name == "spotlight" else 4, "name": name, "properties": [{"prop": "on", "value": "1" if on else "0"}]})
+
+    async def battery(self, mac, model):
+        """Percent, or None."""
+        d = await self._device("/device-property/get_iot_prop", mac, model, {
+            "iid": 7, "name": "battery", "properties": ["battery-level", "charging-status", "power-source"]})
+        for c in (d.get("data") or {}).get("capabilities") or []:
+            v = (c.get("properties") or {}).get("battery-level") if c.get("name") == "battery" else None
+            if str(v).isdigit() and 0 <= int(v) <= 100:
+                return int(v)
+
+    async def positions(self, mac, model):
+        """The pan/tilt positions that the user saved in the Wyze app."""
+        async def call(token):
+            return await self._post(WEB + "/v2/waypoint/get_list", {"User-Agent": f"Wyze/{VER} (iPhone; iOS 17.7.2; Scale/3.00)"},
+                                    {**self._payload(token), "nonce": str(int(time.time() * 1000)), "device_mac": mac, "device_model": model})
+        out = []
+        for w in ((await self._auth(call)).get("data") or {}).get("waypoint_list") or []:
+            p = w.get("coordinate_point") or w
+            h, v = (p.get("horizontal"), p.get("vertical")) if isinstance(p, dict) else (str(p).split(",") + [None])[:2]
+            try:
+                out.append({"name": str(w.get("name") or w.get("waypoint_name") or f"Position {len(out) + 1}")[:40], "horizontal": float(h), "vertical": float(v)})
+            except (TypeError, ValueError):
+                pass
+        return out[:16]
 
     def _payload(self, token, kind="default"):
         return {"sc": SC, "sv": SV[kind], "app_ver": f"com.hualai.WyzeCam___{VER}", "app_version": VER,

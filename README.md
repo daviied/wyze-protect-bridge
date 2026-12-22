@@ -135,6 +135,16 @@ camera. You can turn it off for one camera in the camera settings.
 - **Restart in Protect** makes a new connection to the camera.
 - If Protect sends a setting that this app does not know, the log shows its name as `New from Protect`. Texts and secrets are not in the log.
 
+## Light, battery, saved positions and talk (Wyze)
+
+For the Solar Cam Pan. Some parts also work on other models. The commands come from other open source projects. They were not tested here on a real camera.
+
+- **Light:** use the buttons in the app, or the light action in the Alarm Manager of Protect. The light turns off by itself (1 minute from the app, at
+  most 15 minutes from Protect), because it empties the battery.
+- **Battery level** is on the camera page. The app asks Wyze each 15 minutes.
+- **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
+- **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.
+
 ## Picture settings
 
 Mirror, flip, brightness, contrast, color, hue, sharpness and noise are in the camera settings under **Picture**. The app changes the

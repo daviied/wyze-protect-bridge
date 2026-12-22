@@ -89,13 +89,13 @@ def main():
             note(f"sound is not possible: {results}")
 
     svc = AgoraService()
-    svc.initialize(AgoraServiceConfig(appid=s["app_id"], enable_video=1, enable_audio_processor=0,
+    svc.initialize(AgoraServiceConfig(appid=s["app_id"], enable_video=1, enable_audio_processor=int(bool(s.get("sound") or s.get("talk"))),
                                       audio_scenario=AudioScenarioType.AUDIO_SCENARIO_CHORUS,
                                       log_path="/tmp/agora/sdk.log", data_dir="/tmp/agora", config_dir="/tmp/agora"))
     conn = svc.create_rtc_connection(
         RTCConnConfig(auto_subscribe_audio=0, auto_subscribe_video=0),
         RtcConnectionPublishConfig(audio_scenario=AudioScenarioType.AUDIO_SCENARIO_CHORUS,
-                                   is_publish_audio=False, is_publish_video=False))
+                                   is_publish_audio=bool(s.get("talk")), is_publish_video=False))
     obs, video = Conn(), Video()
     conn.register_observer(obs)
     conn.register_video_encoded_frame_observer(video)
@@ -128,10 +128,34 @@ def main():
         for c in cmds:
             send([c])
 
+    talking = []
+
+    def speak(part):
+        """Sound for the speaker of the camera. An empty part is the end."""
+        if part and not talking:
+            talking.append(1)
+            note(f"talk starts: {conn.publish_audio()}")
+        if part:
+            r = conn.push_audio_pcm_data(bytearray(base64.b64decode(part)), 16000, 1)      # the SDK needs a writable buffer
+            if r is not None and r < 0 and len(talking) < 2:
+                talking.append(1)
+                note(f"talk sound was refused: {r}")
+        elif talking:
+            talking.clear()
+            time.sleep(0.5)
+            conn.unpublish_audio()
+
     def commands():
         for line in sys.stdin:
             msg = json.loads(line)
-            if msg.get("resolution"):
+            if "speak" in msg:
+                if s.get("talk"):
+                    try:
+                        speak(msg["speak"])
+                    except Exception as e:                    # pan/tilt must continue
+                        s["talk"] = False
+                        note(f"talk is not possible: {type(e).__name__}")
+            elif msg.get("resolution"):
                 s["resolution"] = msg["resolution"]
                 identify()
             else:

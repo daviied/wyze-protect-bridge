@@ -14,7 +14,7 @@ TOKEN = "h." + base64.urlsafe_b64encode(b'{"user_id":"U1"}').decode().rstrip("="
 
 class FakeWyze:
     def __init__(self):
-        self.events, self.calls = [], []
+        self.events, self.calls, self.light = [], [], []
 
     async def handle(self, req):
         d, p = await req.json(), req.path
@@ -31,6 +31,14 @@ class FakeWyze:
             data = [{"provider": "lake", "property": {"iot-device::iot-state": 1}, "params": {
                 "channel": "ch", "encryption_mode": 7, "encryption_key": xxtea_encrypt("k" * 32, TOKEN),
                 "encryption_salt": xxtea_encrypt(base64.b64encode(bytes(32)).decode(), TOKEN)}}]
+        elif p.endswith("/action/run_action"):
+            assert req.headers["authorization"] == TOKEN and d["targetInfo"] == {"id": MAC, "productModel": "ME_WCO3", "type": "DEVICE"}
+            self.light.append((d["capabilities"][0]["name"], d["capabilities"][0]["properties"][0]["value"]))
+            data = {}
+        elif p.endswith("/get_iot_prop"):
+            data = {"capabilities": [{"name": "battery", "properties": {"battery-level": "83"}}]}
+        elif p.endswith("/waypoint/get_list"):
+            data = {"waypoint_list": [{"name": "Gate", "horizontal": 10, "vertical": 20}, {"coordinate_point": "30,40"}, {"coordinate_point": "bad"}]}
         elif p.endswith("wakeup"):
             assert d["params"]["user_id"] == "U1"
             data = {}
@@ -82,8 +90,9 @@ async def flow(main, wyze, camera, cfg, log, mp):
     fr = web.AppRunner(fa)
     await fr.setup()
     await web.TCPSite(fr, "127.0.0.1", 18901).start()
-    for n in ("AUTH", "APP", "CLOUD", "WEB"):
+    for n in ("AUTH", "APP", "CLOUD", "WEB", "DEVICE"):
         mp.setattr(wyze, n, "http://127.0.0.1:18901")
+    mp.setattr(main, "EXTRAS", [1, 2])
     runner = web.AppRunner(main.make_app(cfg))
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 18900).start()
@@ -178,6 +187,21 @@ async def flow(main, wyze, camera, cfg, log, mp):
             await until(is_live, 15, "ptz wake")
             await asyncio.sleep(1)
             assert '"down"' in log.read_text()
+
+            # battery, saved positions, and a light that turns off by itself
+            async def extras():
+                st = await status()
+                return st["battery"] == 83 and st["spots"] == ["Gate", "Position 2"]
+            await until(extras, 10, "battery and positions")
+            await call("POST", f"cameras/{cid}/position", {"n": 1})
+            await call("POST", f"cameras/{cid}/position", {"n": 2}, 400)
+            await call("POST", f"cameras/{cid}/light", {"seconds": 1})
+            assert (await status())["lit"] and fake.light == [("spotlight", "1")]
+
+            async def dark():
+                return fake.light == [("spotlight", "1"), ("spotlight", "0")] and not (await status())["lit"]
+            await until(dark, 5, "light off")
+            assert '"set-position"' not in log.read_text() and '"camera-position::set-position", "params": {"horizontal": 30.0, "vertical": 40.0}' in log.read_text()
 
             # session change-over has no black gap
             mp.setattr(camera, "ROTATE", 0)

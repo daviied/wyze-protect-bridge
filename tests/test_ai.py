@@ -1,5 +1,5 @@
 """UniFi AI path: the real protect-camera-bridge adopts to a fake Protect console. Port 443 must be free to use."""
-import asyncio, importlib.util, json, os, shutil, socket, ssl, subprocess, time
+import asyncio, base64, importlib.util, json, os, shutil, socket, ssl, subprocess, time
 
 import aiohttp
 import numpy as np
@@ -304,6 +304,48 @@ async def flow(main, cfg, ctx, tmp):
             await until(model, 20, "the selected model")
             hello = [m["payload"] for m in con.msgs if m["functionName"] == "ubnt_avclient_hello"][-1]
             assert (hello["model"], hello["sysid"], hello["platform"]) == ("UVC G6 Dome", 0xa602, "sav539g")
+
+            # light, Home and talk from Protect. The virtual camera has none of these, so watch the calls.
+            seen = {"light": [], "go": [], "pcm": []}
+
+            async def light(self, seconds):
+                seen["light"].append(seconds)
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(type(vc), "has_light", True)
+                mp.setattr(type(vc), "can_talk", True)
+                mp.setattr(type(vc), "light", light)
+                mp.setattr(type(vc), "go_to", lambda self, n: seen["go"].append(n))
+                mp.setattr(type(vc), "speak", lambda self, part: seen["pcm"].append(part))
+                n = len(con.msgs)
+                await call("PUT", f"cameras/{cid}", {"unifi_model": "auto"})
+
+                async def flags():
+                    return [m["payload"]["features"] for m in con.msgs[n:] if m["functionName"] == "ubnt_avclient_paramAgreement"]
+                got = (await until(flags, 20, "new connection"))[-1]
+                assert got["speaker"] and got["flash"]
+                await con.send("TurnOnColorNightVision", {"spotlightDuration": 20}, False)
+                await con.send("Preset", {"action": "go", "index": -1}, False)
+                await con.send("Preset", {"action": "go", "index": 2}, False)
+                await con.send("ChangeTalkbackSettings", {"bindPort": 17004, "typeFmt": "aac"})
+
+                async def ready():
+                    return seen["light"] == [20] and seen["go"] == [0, 2] and [m for m in con.msgs[n:] if m["functionName"] == "ChangeTalkbackSettings"]
+                await until(ready, 8, "light and positions")
+                aac = (await asyncio.to_thread(subprocess.run, ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=1000:duration=1.5:sample_rate=22050", "-ac", "1",
+                                                                "-c:a", "aac", "-f", "adts", "-"], capture_output=True, check=True)).stdout
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+                    while aac:
+                        size = (aac[3] & 3) << 11 | aac[4] << 3 | aac[5] >> 5
+                        u.sendto(aac[:size], (CAM, 17004))
+                        aac = aac[size:]
+                        await asyncio.sleep(0.04)
+
+                async def spoken():
+                    return seen["pcm"] and seen["pcm"][-1] == ""
+                await until(spoken, 10, "end of talk")
+                pcm = np.frombuffer(b"".join(base64.b64decode(x) for x in seen["pcm"]), "<i2")
+                assert 1.2 < len(pcm) / 16000 < 1.8 and all(len(base64.b64decode(x)) in (0, 1280) for x in seen["pcm"])
+                assert abs(np.argmax(np.abs(np.fft.rfft(pcm[8000:16000]))) * 2 - 1000) < 10
 
             # adopt again: the old identity is gone
             await call("POST", f"cameras/{cid}/readopt")

@@ -32,6 +32,9 @@ PUBLIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 COOKIE, MAX_AGE = "session", 30 * 86400
 
 
+EXTRAS = [10, 900]            # seconds: first request for battery and positions, then the time between requests
+
+
 class Manager:
     def __init__(self, cfg):
         self.cfg, self.cams, self.devs, self.net_error = cfg, {}, {}, {}
@@ -107,7 +110,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.has_ptz, c["unifi_model"])
+            return ("unifi", cam.can_talk, cam.has_light, c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.has_ptz, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):
@@ -221,6 +224,23 @@ class Manager:
                         by_mac[e["mac"]].told[kind] = time.time() + TOLD
                     self.seen[key] = time.time()
             self.seen = {k: t for k, t in self.seen.items() if time.time() - t < 600}
+
+    async def poll_extras(self):
+        """Battery level and saved positions, from Wyze. If this fails, the camera still works."""
+        while True:
+            await asyncio.sleep(EXTRAS[0])
+            for cam in list(self.cams.values()):
+                mac, model = cam.c["mac"], cam.c["model"]
+                if cam.c["kind"] != "wyze" or not self.wyze.ready:
+                    continue
+                for name, ask in (("battery", self.wyze.battery if model in models.LEVEL else None),
+                                  ("spots", self.wyze.positions if models.PTZ.get(model) == "lake" else None)):
+                    try:
+                        if ask:
+                            setattr(cam, name, await ask(mac, model))
+                    except Exception as e:                      # an API change must not stop the app
+                        log.info("%s: no %s from Wyze: %s", cam.c["name"], name, e if isinstance(e, WyzeError) else type(e).__name__)
+            await asyncio.sleep(EXTRAS[1])
 
     async def poll_blink(self):
         """Blink has no push for other apps. A clip is in the list only after Blink saved it, so motion comes late."""
@@ -642,6 +662,18 @@ async def test_motion(req):
     return web.json_response({"ok": True})
 
 
+@routes.post("/api/cameras/{id}/light")
+async def light(req):
+    await running(req).light(max(0, int((await req.json())["seconds"])))
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/cameras/{id}/position")
+async def position(req):
+    running(req).go_to(int((await req.json())["n"]))
+    return web.json_response({"ok": True})
+
+
 @routes.post("/api/cameras/{id}/readopt")
 async def readopt(req):
     await req.app["m"].readopt(get_cam(req)["id"])
@@ -663,6 +695,9 @@ async def child_frame(req):
 @routes.post("/internal/{key}/ptz/{id}")
 async def child_ptz(req):
     cam, d = child(req), await req.json()
+    if "spot" in d:
+        cam.go_to(int(d["spot"]))
+        return web.json_response({"ok": True})
     to = direction(float(d["x"]), float(d["y"]))
     if to != cam.turning:                                     # Protect repeats the command while the user holds the control
         cam.turning = to
@@ -687,6 +722,12 @@ async def child_set(req):
         cfg["cameras"][cfg["cameras"].index(old)] = c
         cfg.save()
         await req.app["m"].apply(c)
+    return web.json_response({"ok": True})
+
+
+@routes.post("/internal/{key}/light/{id}")
+async def child_light(req):
+    await child(req).light(max(1, int((await req.json())["seconds"])))
     return web.json_response({"ok": True})
 
 
@@ -735,7 +776,7 @@ async def lifespan(app):
             log.warning("web port route: %s", e)
     for c in list(app["cfg"]["cameras"]):
         await m.apply(c)
-    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_events, m.poll_blink, m.watch_viewers)]
+    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
     yield
     for t in tasks:
         t.cancel()
