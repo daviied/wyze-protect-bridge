@@ -1,0 +1,232 @@
+"""Video path: Agora receiver -> ffmpeg decode -> frame slot -> ffmpeg encode -> MediaMTX (RTSP).
+
+The encoder runs all the time, so Protect always has a stream. It sends black when there is no live video.
+"""
+import io, json, logging, os, struct, subprocess, sys, threading, time
+
+import numpy as np
+
+log = logging.getLogger("video")
+RECEIVER = os.environ.get("RECEIVER_CMD", "").split() or [sys.executable, "-m", "app.receiver"]
+STALE = 6            # seconds without a new frame before the picture goes black
+CODEC = {2: "h264", 3: "hevc"}
+
+
+def spawn(cmd, **kw):
+    return subprocess.Popen(cmd, bufsize=0, **kw)
+
+
+def kill(p):
+    if p and p.poll() is None:
+        p.kill()
+    if p:
+        p.wait()
+        for f in (p.stdin, p.stdout, p.stderr):
+            if f:
+                try:
+                    f.close()
+                except OSError:
+                    pass
+
+
+def read_exact(f, n):
+    buf = bytearray()
+    while len(buf) < n:
+        b = f.read(n - len(buf))
+        if not b:
+            return None
+        buf += b
+    return bytes(buf)
+
+
+class Motion:
+    """Compares small grey pictures. Returns True when a sufficient part of the picture changed."""
+
+    def __init__(self, sensitivity):
+        self.sens, self.ref, self.hits, self.mute, self.t = sensitivity, None, 0, time.time() + 4, 0
+
+    def check(self, frame, w, h, now=None):
+        now = now or time.time()
+        if not self.sens or now - self.t < 0.25:
+            return False
+        self.t = now
+        s = max(1, h // 216)
+        g = np.frombuffer(frame, np.uint8, w * h).reshape(h, w)[::s, ::s].astype(np.float32)
+        gh, gw = g.shape[0] // 4, g.shape[1] // 4
+        g = g[:gh * 4, :gw * 4].reshape(gh, 4, gw, 4).mean((1, 3))
+        if self.ref is None or now < self.mute:       # exposure settles, or the camera turns
+            self.ref, self.hits = g, 0
+            return False
+        d = g - self.ref
+        changed = (np.abs(d - np.median(d)) > 12).mean()
+        self.ref = self.ref * 0.7 + g * 0.3
+        limit = 0.08 * (0.03 ** (self.sens / 100))    # 8 % of the picture down to 0.24 %
+        self.hits = self.hits + 1 if limit < changed else 0
+        return self.hits >= 2
+
+
+class Session:
+    """One live connection to the camera."""
+
+    def __init__(self, info, w, h, on_frame):
+        self.w, self.h, self.on_frame = w, h, on_frame
+        self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
+        self.dec = None
+        self.lock = threading.Lock()
+        # The SDK libraries are visible only to the receiver, so they cannot replace those of ffmpeg.
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "LD_LIBRARY_PATH": os.environ.get("AGORA_LIBS", "")}
+        self.rx = spawn(RECEIVER, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        self.send(info)
+        for f in (self._pump, self._stderr):
+            threading.Thread(target=f, daemon=True).start()
+
+    def send(self, obj):
+        try:
+            self.rx.stdin.write((json.dumps(obj) + "\n").encode())
+        except (OSError, ValueError):
+            pass
+
+    def _stderr(self):
+        for line in io.TextIOWrapper(self.rx.stderr, errors="replace"):
+            if line.startswith("[receiver] "):
+                self.error = line[11:].strip()
+                log.info("receiver: %s", self.error)
+            else:
+                log.debug("sdk: %s", line.rstrip())
+
+    def _pump(self):
+        codec = None
+        try:
+            while head := read_exact(self.rx.stdout, 5):
+                c, n = struct.unpack(">BI", head)
+                data = read_exact(self.rx.stdout, n)
+                if data is None:
+                    break
+                if c != codec:
+                    codec = c
+                    self._decoder(CODEC[c])
+                self.dec.stdin.write(data)
+        except (OSError, ValueError, KeyError):
+            pass
+        self.dead = True
+
+    def _decoder(self, fmt):
+        old = self.dec
+        vf = (f"scale={self.w}:{self.h}:force_original_aspect_ratio=decrease,"
+              f"pad={self.w}:{self.h}:-1:-1,format=yuv420p")
+        with self.lock:
+            if self.dead:
+                raise OSError("closed")
+            self.dec = spawn(["ffmpeg", "-v", "error", "-threads", "2", "-probesize", "500000", "-analyzeduration", "300000",
+                              "-fflags", "nobuffer", "-f", fmt, "-i", "-", "-an", "-vf", vf, "-fps_mode", "passthrough",
+                              "-f", "rawvideo", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        kill(old)
+        threading.Thread(target=self._frames, args=(self.dec,), daemon=True).start()
+
+    def _frames(self, dec):
+        size = self.w * self.h * 3 // 2
+        try:
+            while f := read_exact(dec.stdout, size):
+                self.first = self.first or time.time()
+                self.on_frame(self, f)
+        except (OSError, ValueError):
+            pass
+
+    def close(self):
+        with self.lock:
+            self.dead = True
+        try:
+            self.rx.stdin.close()            # the receiver leaves the channel, then exits
+            self.rx.wait(4)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        kill(self.rx)
+        kill(self.dec)
+
+
+class Output:
+    """Constant H.264 output with two qualities: main and sub (360p)."""
+
+    def __init__(self, cam, url, on_motion):
+        self.url, self.on_motion = url, on_motion
+        self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
+        self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
+        self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
+        self.motion = Motion(cam["sensitivity"])
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def select(self, session, sensitivity):
+        """Show the frames of this session only. None = black."""
+        self.source = session
+        if session is None:
+            self.slot = None
+        else:
+            self.motion = Motion(sensitivity)
+
+    def frame(self, session, data):
+        if session is not self.source:
+            return
+        self.slot, self.t = data, time.time()
+        if self.motion.check(data, self.w, self.h):
+            self.on_motion()
+
+    @property
+    def live(self):
+        return self.slot is not None and time.time() - self.t < STALE
+
+    def current(self):
+        slot = self.slot
+        return slot if slot is not None and time.time() - self.t < STALE else self.black
+
+    def _cmd(self):
+        g = str(self.fps * 2)
+        x = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
+             "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "2"]
+
+        def out(label, rate, name):
+            return ["-map", label, *x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",
+                    "-f", "rtsp", "-rtsp_transport", "tcp", f"{self.url}/{name}"]
+        return ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{self.w}x{self.h}",
+                "-framerate", str(self.fps), "-i", "-", "-filter_complex", "[0:v]split[a][b];[b]scale=640:360[c]",
+                *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
+
+    def _run(self):
+        while self.running:
+            p = spawn(self._cmd(), stdin=subprocess.PIPE)
+            start = nxt = time.monotonic()
+            try:
+                while self.running:
+                    p.stdin.write(self.current())
+                    if time.monotonic() - start > 3:
+                        self.ok = time.time()
+                    nxt += 1 / self.fps
+                    delay = nxt - time.monotonic()
+                    if delay > 0:
+                        time.sleep(delay)
+                    elif delay < -1:
+                        nxt = time.monotonic()
+            except OSError:
+                log.warning("encoder stopped, restart")
+            kill(p)
+            if self.running:
+                time.sleep(1.5)
+
+    def close(self):
+        self.running = False
+        self.thread.join(5)
+
+
+def jpeg(output, width=640):
+    from PIL import Image
+    w, h, f = output.w, output.h, output.current()
+    a = np.frombuffer(f, np.uint8)
+    y = a[:w * h].reshape(h, w)[::2, ::2]
+    u = a[w * h:w * h * 5 // 4].reshape(h // 2, w // 2)
+    v = a[w * h * 5 // 4:].reshape(h // 2, w // 2)
+    im = Image.merge("YCbCr", [Image.fromarray(np.ascontiguousarray(p)) for p in (y, u, v)])
+    if im.width > width:
+        im = im.resize((width, width * h // w))
+    b = io.BytesIO()
+    im.convert("RGB").save(b, "JPEG", quality=80)
+    return b.getvalue()

@@ -1,0 +1,454 @@
+"""Web app, camera manager and MediaMTX control."""
+import asyncio, hashlib, hmac, json, logging, os, secrets, time
+from zoneinfo import ZoneInfo
+
+import aiohttp
+from aiohttp import web
+
+from . import lan
+from .camera import Camera
+from .config import Config, check_password, clean_camera, hash_password, virtual_mac
+from .onvif import Device, Discovery
+from .video import jpeg
+from .wyze import Wyze, WyzeError
+from .wyze import hash_password as wyze_hash
+
+log = logging.getLogger("bridge")
+PORT = int(os.environ.get("PORT", 8080))
+RTSP = int(os.environ.get("RTSP_PORT", 8554))
+API = int(os.environ.get("MEDIAMTX_API_PORT", 9997))
+SHARED = os.environ.get("NET_MODE") == "shared"          # no camera IPs: ONVIF on ports 8081, 8082, ...
+HOST_IP = os.environ.get("HOST_IP", "127.0.0.1")
+GATEWAY = os.environ.get("LAN_GATEWAY", "")
+PUBLIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public")
+COOKIE, MAX_AGE = "session", 30 * 86400
+
+
+class Manager:
+    def __init__(self, cfg):
+        self.cfg, self.cams, self.devs, self.net_error = cfg, {}, {}, {}
+        self.wyze = Wyze(cfg["wyze"])
+        self.lock = asyncio.Lock()
+        self.pub = secrets.token_hex(16)
+        self.mtx = None
+        self.seen, self.poll_ok, self.poll_error = {}, 0, ""
+
+    # ---- MediaMTX
+    async def run_mediamtx(self):
+        o = self.cfg["onvif"]
+        conf = {
+            "logLevel": "warn", "api": True, "apiAddress": f"127.0.0.1:{API}", "rtspAddress": f":{RTSP}",
+            "rtspTransports": ["tcp"], "rtspAuthMethods": ["basic", "digest"],
+            "rtmp": False, "hls": False, "webrtc": False, "srt": False,
+            "authInternalUsers": [
+                {"user": "bridge", "pass": self.pub, "ips": ["127.0.0.1", "::1"],
+                 "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}]},
+                {"user": o["user"], "pass": o["password"], "ips": [], "permissions": [{"action": "read"}]}],
+            "paths": {"all_others": {}},
+        }
+        path = "/tmp/mediamtx.yml"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(conf, f)                              # JSON is valid YAML
+        while True:
+            self.mtx = await asyncio.create_subprocess_exec(os.environ.get("MEDIAMTX", "mediamtx"), path)
+            log.warning("MediaMTX stopped with code %s, restart", await self.mtx.wait())
+            await asyncio.sleep(2)
+
+    async def watch_viewers(self):
+        auth = aiohttp.BasicAuth("bridge", self.pub)
+        async with aiohttp.ClientSession(auth=auth, timeout=aiohttp.ClientTimeout(total=5)) as s:
+            while True:
+                await asyncio.sleep(2)
+                try:
+                    async with s.get(f"http://127.0.0.1:{API}/v3/paths/list?itemsPerPage=1000") as r:
+                        items = (await r.json())["items"]
+                except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError):
+                    continue
+                count = {}
+                for i in items:
+                    cid = i["name"].split("/")[0]
+                    count[cid] = count.get(cid, 0) + len(i.get("readers") or [])
+                for cid, cam in self.cams.items():
+                    cam.viewer_count(count.get(cid, 0))
+
+    # ---- cameras
+    async def apply(self, c):
+        """Start, update or stop one camera to agree with its settings."""
+        async with self.lock:
+            cid, cam = c["id"], self.cams.get(c["id"])
+            if not c["enabled"]:
+                return await self._remove(cid)
+            if not cam:
+                cam = self.cams[cid] = Camera(self.cfg, c, self.wyze, f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}")
+            else:
+                await cam.update(c)
+            dev = self.devs.get(cid)
+            if dev and dev[0].host == (HOST_IP if SHARED else c["ip"]):
+                return
+            await self._net_down(cid)
+            await self._net_up(cam)
+
+    async def _net_up(self, cam):
+        c = cam.c
+        self.net_error.pop(c["id"], None)
+        try:
+            if SHARED:
+                used = {d.port for d, _, _ in self.devs.values()}
+                port = next(p for p in range(8081, 8200) if p not in used)
+                dev, ifname, bind = Device(cam, self.cfg, HOST_IP, port, RTSP), None, "0.0.0.0"
+            else:
+                if not c["ip"]:
+                    raise RuntimeError("Set a camera IP address")
+                ifname = await asyncio.to_thread(lan.up, c, GATEWAY)
+                dev, bind = Device(cam, self.cfg, c["ip"], 80, RTSP), c["ip"]
+            await dev.start(bind)
+            disc = None
+            if not SHARED:
+                disc = await Discovery.start(dev, ifname, c["ip"])
+            self.devs[c["id"]] = (dev, disc, dict(c))
+        except (RuntimeError, OSError) as e:
+            self.net_error[c["id"]] = str(e)
+            log.warning("%s: network: %s", c["name"], e)
+
+    async def _net_down(self, cid):
+        dev = self.devs.pop(cid, None)
+        if dev:
+            if dev[1]:
+                dev[1].close()
+            await dev[0].stop()
+            if not SHARED:
+                await asyncio.to_thread(lan.down, dev[2])
+
+    async def _remove(self, cid):
+        await self._net_down(cid)
+        cam = self.cams.pop(cid, None)
+        if cam:
+            await cam.close()
+
+    async def remove(self, cid):
+        async with self.lock:
+            await self._remove(cid)
+
+    async def tick(self):
+        while True:
+            for cam in list(self.cams.values()):
+                try:
+                    await cam.tick()
+                except Exception:
+                    log.exception("camera tick")
+            await asyncio.sleep(0.5)
+
+    async def poll_events(self):
+        """Ask Wyze for new motion events. The camera finds motion with its own sensor while it sleeps."""
+        since = int(time.time() * 1000)
+        while True:
+            await asyncio.sleep(4)
+            by_mac = {c.c["mac"]: c for c in self.cams.values()}
+            if not (by_mac and self.wyze.ready):
+                continue
+            try:
+                events = await self.wyze.events(list(by_mac), max(since, int(time.time() * 1000) - 120000))
+                self.poll_ok, self.poll_error = time.time(), ""
+            except WyzeError as e:
+                self.poll_error = str(e)
+                await asyncio.sleep(15)
+                continue
+            except Exception as e:
+                log.exception("event poll")
+                self.poll_error = type(e).__name__
+                await asyncio.sleep(15)
+                continue
+            for e in events:
+                if e["id"] not in self.seen and e["mac"] in by_mac:
+                    log.info("%s: Wyze motion event", by_mac[e["mac"]].c["name"])
+                    by_mac[e["mac"]].motion("wyze")
+                self.seen[e["id"]] = time.time()
+            self.seen = {k: t for k, t in self.seen.items() if time.time() - t < 600}
+
+    async def set_account(self):
+        await self.wyze.close()
+        self.wyze = Wyze(self.cfg["wyze"])
+        for c in self.cams.values():
+            c.wyze, c.retry_at = self.wyze, 0
+
+    async def close(self):
+        for cid in list(self.cams):
+            await self.remove(cid)
+        await self.wyze.close()
+        if self.mtx and self.mtx.returncode is None:
+            self.mtx.terminate()
+
+
+# ---- web
+routes = web.RouteTableDef()
+
+
+def make_cookie(cfg):
+    exp = str(int(time.time()) + MAX_AGE)
+    return exp + "." + hmac.new(cookie_key(cfg), exp.encode(), hashlib.sha256).hexdigest()
+
+
+def cookie_key(cfg):        # a new password makes all old sessions invalid
+    return (cfg["secret"] + (cfg["admin"] or {}).get("hash", "")).encode()
+
+
+def logged_in(req):
+    cfg = req.app["cfg"]
+    exp, _, sig = req.cookies.get(COOKIE, "").partition(".")
+    return bool(cfg["admin"]) and exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(
+        sig.encode(), hmac.new(cookie_key(cfg), exp.encode(), hashlib.sha256).hexdigest().encode())
+
+
+@web.middleware
+async def guard(req, handler):
+    if req.path.startswith("/api/"):
+        # A custom header is not possible in a cross-site form, so this stops CSRF.
+        if req.method != "GET" and req.headers.get("X-Requested-With") != "bridge":
+            return web.json_response({"error": "Bad request"}, status=400)
+        if req.path not in ("/api/state", "/api/login", "/api/setup") and not logged_in(req):
+            return web.json_response({"error": "Log in"}, status=401)
+    try:
+        r = await handler(req)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        return web.json_response({"error": str(e) or "Bad request"}, status=400)
+    except WyzeError as e:
+        return web.json_response({"error": str(e)}, status=502)
+    r.headers.setdefault("Cache-Control", "no-cache")
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "SAMEORIGIN"
+    return r
+
+
+def session_reply(req):
+    r = web.json_response({"ok": True})
+    r.set_cookie(COOKIE, make_cookie(req.app["cfg"]), max_age=MAX_AGE, httponly=True, samesite="Lax",
+                 secure=req.headers.get("X-Forwarded-Proto") == "https")
+    return r
+
+
+@routes.post("/api/setup")
+async def setup(req):
+    cfg, d = req.app["cfg"], await req.json()
+    if cfg["admin"]:
+        raise ValueError("The password is already set")
+    if len(d["password"]) < 8:
+        raise ValueError("Use 8 or more characters")
+    cfg["admin"] = hash_password(d["password"])
+    cfg.save()
+    return session_reply(req)
+
+
+@routes.post("/api/login")
+async def login(req):
+    d, app = await req.json(), req.app
+    async with app["login_lock"]:                       # one try at a time, with a delay after a bad one
+        if not check_password(str(d["password"]), app["cfg"]["admin"]):
+            await asyncio.sleep(1)
+            return web.json_response({"error": "Wrong password"}, status=403)
+    return session_reply(req)
+
+
+@routes.post("/api/logout")
+async def logout(req):
+    r = web.json_response({"ok": True})
+    r.del_cookie(COOKIE)
+    return r
+
+
+@routes.get("/api/state")
+async def state(req):
+    cfg, m = req.app["cfg"], req.app["m"]
+    if not logged_in(req):
+        return web.json_response({"setup": not cfg["admin"], "login": bool(cfg["admin"])})
+    w = cfg["wyze"]
+    cams = []
+    for c in cfg["cameras"]:
+        dev = m.devs.get(c["id"])
+        cams.append({**c, "address": f"{dev[0].host}:{dev[0].port}" if dev else "", "net_error": m.net_error.get(c["id"], ""),
+                     "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
+    return web.json_response({
+        "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
+                    "error": m.wyze.error or m.poll_error},
+        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"]},
+        "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
+
+
+@routes.put("/api/account")
+async def account(req):
+    cfg, d = req.app["cfg"], await req.json()
+    new = dict(cfg["wyze"])
+    for k in ("email", "password", "api_id", "api_key", "totp"):
+        if d.get(k):                                    # an empty field keeps the saved value
+            new[k] = str(d[k]).strip() if k != "password" else "md5:" + wyze_hash(d[k])
+    if d.get("clear_totp"):
+        new["totp"] = ""
+    test = Wyze(new)
+    try:
+        await test.login()
+    finally:
+        await test.close()
+    cfg["wyze"] = new
+    cfg.save()
+    await req.app["m"].set_account()
+    return web.json_response({"ok": True})
+
+
+@routes.put("/api/settings")
+async def settings(req):
+    cfg, d = req.app["cfg"], await req.json()
+    try:
+        ZoneInfo(d["timezone"])
+    except Exception:
+        raise ValueError("Unknown time zone")
+    lat, lon = (None if d.get(k) in (None, "") else float(d[k]) for k in ("latitude", "longitude"))
+    if (lat is None) != (lon is None) or lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("Bad latitude or longitude")
+    cfg.d.update(timezone=d["timezone"], latitude=lat, longitude=lon)
+    cfg.save()
+    return web.json_response({"ok": True})
+
+
+@routes.get("/api/discover")
+async def discover(req):
+    cfg = req.app["cfg"]
+    have = {c["mac"] for c in cfg["cameras"]}
+    return web.json_response([{**c, "added": c["mac"] in have} for c in await req.app["m"].wyze.cameras()])
+
+
+@routes.post("/api/cameras")
+async def add(req):
+    cfg, m, d = req.app["cfg"], req.app["m"], await req.json()
+    found = next((c for c in await m.wyze.cameras() if c["mac"] == d["mac"]), None)
+    if not found:
+        raise ValueError("Camera not found in the Wyze account")
+    cid = "".join(ch for ch in found["mac"].lower() if ch.isalnum() or ch == "_")
+    if cfg.camera(cid):
+        raise ValueError("This camera is already added")
+    c = clean_camera({"id": cid, "mac": found["mac"], "model": found["model"], "name": found["name"][:40],
+                      "vmac": virtual_mac(cid)}, {"ip": d.get("ip", "")})
+    check_ip(cfg, c)
+    cfg["cameras"].append(c)
+    cfg.save()
+    await m.apply(c)
+    return web.json_response({"id": cid})
+
+
+def check_ip(cfg, c):
+    if c["ip"] and any(o["ip"] == c["ip"] and o["id"] != c["id"] for o in cfg["cameras"]):
+        raise ValueError("Another camera uses this IP address")
+
+
+def get_cam(req):
+    c = req.app["cfg"].camera(req.match_info["id"])
+    if not c:
+        raise ValueError("No such camera")
+    return c
+
+
+@routes.put("/api/cameras/{id}")
+async def edit(req):
+    cfg, old = req.app["cfg"], get_cam(req)
+    c = clean_camera(old, await req.json())
+    check_ip(cfg, c)
+    if c["mode"] == "daynight" and c["day_source"] == "sun" and cfg["latitude"] is None:
+        raise ValueError("Set latitude and longitude in Settings first")
+    cfg["cameras"][cfg["cameras"].index(old)] = c
+    cfg.save()
+    await req.app["m"].apply(c)
+    return web.json_response({"ok": True})
+
+
+@routes.delete("/api/cameras/{id}")
+async def delete(req):
+    cfg, c = req.app["cfg"], get_cam(req)
+    cfg["cameras"].remove(c)
+    cfg.save()
+    await req.app["m"].remove(c["id"])
+    return web.json_response({"ok": True})
+
+
+def running(req):
+    cam = req.app["m"].cams.get(req.match_info["id"])
+    if not cam:
+        raise ValueError("The camera is off")
+    return cam
+
+
+@routes.post("/api/cameras/{id}/wake")
+async def wake(req):
+    running(req).wake()
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/cameras/{id}/sleep")
+async def sleep(req):
+    running(req).sleep()
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/cameras/{id}/test-motion")
+async def test_motion(req):
+    running(req).motion("wyze")
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/cameras/{id}/ptz")
+async def ptz(req):
+    d, cam = await req.json(), running(req)
+    if d["direction"] == "stop":
+        cam.ptz("stop-move-position", {})
+    elif d["direction"] in ("up", "down", "left", "right"):
+        cam.ptz("move-position", {"direction": d["direction"], "step": 1000})
+    else:
+        raise ValueError("Bad direction")
+    return web.json_response({"ok": True})
+
+
+@routes.get("/api/cameras/{id}/frame.jpg")
+async def frame(req):
+    body = await asyncio.to_thread(jpeg, running(req).out, 960)
+    return web.Response(body=body, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@routes.get("/healthz")
+async def health(req):
+    return web.json_response({"ok": True})
+
+
+@routes.get("/")
+async def index(req):
+    return web.FileResponse(os.path.join(PUBLIC, "index.html"))
+
+
+async def lifespan(app):
+    m = app["m"] = Manager(app["cfg"])
+    tasks = [asyncio.create_task(m.run_mediamtx())]
+    await asyncio.sleep(1)
+    if not SHARED:
+        try:
+            await asyncio.to_thread(lan.keep_web_port)
+        except (RuntimeError, OSError, ValueError) as e:
+            log.warning("web port route: %s", e)
+    for c in list(app["cfg"]["cameras"]):
+        await m.apply(c)
+    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_events, m.watch_viewers)]
+    yield
+    for t in tasks:
+        t.cancel()
+    await m.close()
+
+
+def make_app(cfg=None):
+    app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
+    app["cfg"], app["login_lock"] = cfg or Config(), asyncio.Lock()
+    app.add_routes(routes)
+    app.router.add_static("/", PUBLIC)
+    app.cleanup_ctx.append(lifespan)
+    return app
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("aiohttp.access").setLevel("WARNING")
+    web.run_app(make_app(), port=PORT, print=None)

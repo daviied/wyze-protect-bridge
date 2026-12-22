@@ -1,0 +1,34 @@
+FROM bluenviron/mediamtx:1.15.0 AS mtx
+
+FROM python:3.13-slim AS agora
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip && rm -rf /var/lib/apt/lists/*
+# The SDK's own installer turns off TLS checks. Thus, get the native libraries here, with TLS checks on.
+RUN set -eux; cd /tmp; \
+    pip download --no-cache-dir --no-deps --no-binary :all: agora-python-server-sdk==2.4.11; \
+    mkdir -p src /opt/agora; tar xzf agora_python_server_sdk-*.tar.gz -C src --strip-components=1; cp -r src/agora /opt/agora/; \
+    B=https://download.agora.io/sdk/release; \
+    case "$TARGETARCH" in \
+      amd64) U=$B/agora_rtc_sdk.v4.4.33.3_29118_SERVER_20261124_1102_ubuntu14_04_5_1403129_external-20251021_1427-3a.zip ;; \
+      arm64) U=$B/Agora-RTC-aarch64-linux-gnu-v4.4.32.174-20260601_142442-1144588.zip ;; \
+      *) echo "unsupported: $TARGETARCH"; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o sdk.zip "$U"; unzip -q sdk.zip -d /opt/agora/agora; \
+    printf %s "$U" > /opt/agora/agora/version.txt; test -f /opt/agora/agora/agora_sdk/libagora_rtc_sdk.so
+
+FROM python:3.13-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg iproute2 && rm -rf /var/lib/apt/lists/*
+WORKDIR /srv
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
+COPY --from=agora /opt/agora /opt/agora
+ENV PYTHONPATH=/srv:/opt/agora AGORA_LIBS=/opt/agora/agora/agora_sdk DATA_DIR=/data PYTHONUNBUFFERED=1
+# Fail the build if the SDK cannot load.
+RUN LD_LIBRARY_PATH=$AGORA_LIBS python -c "from agora.rtc.agora_service import AgoraService; from agora.rtc.rtc_connection import RTCConnection"
+COPY app app
+COPY public public
+VOLUME /data
+EXPOSE 8080 8554
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"
+CMD ["python", "-m", "app.main"]

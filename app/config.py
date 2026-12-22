@@ -1,0 +1,118 @@
+"""Settings file. Holds secrets, so it is written with mode 0600."""
+import copy, hashlib, hmac, json, os, re, secrets, tempfile
+
+DATA = os.environ.get("DATA_DIR", "/data")
+MODES = ("motion", "schedule", "daynight", "always")
+HEIGHTS = {360: 640, 720: 1280, 1080: 1920, 1296: 2304}
+SOURCES = ("360p", "SD", "HD", "2k")
+
+DEFAULTS = {
+    "admin": None,
+    "secret": "",
+    "wyze": {"email": "", "password": "", "api_id": "", "api_key": "", "totp": ""},
+    "timezone": os.environ.get("TZ") or "UTC",
+    "latitude": None,
+    "longitude": None,
+    "onvif": {"user": "protect", "password": ""},
+    "cameras": [],
+}
+CAMERA = {
+    "id": "", "name": "", "mac": "", "model": "", "enabled": True,
+    "ip": "", "vmac": "", "mode": "motion",
+    "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
+    "hold": 45, "max_clip": 300, "wake_on_view": True, "view_time": 120,
+    "sensitivity": 50, "source": "HD", "height": 1080, "fps": 15, "bitrate": 3000,
+}
+
+
+def hash_password(pw, salt=None):
+    salt = salt or secrets.token_hex(16)
+    h = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex()
+    return {"salt": salt, "hash": h}
+
+
+def check_password(pw, rec):
+    return bool(rec) and hmac.compare_digest(hash_password(pw, rec["salt"])["hash"], rec["hash"])
+
+
+def virtual_mac(cam_id):
+    """Stable, locally administered MAC. Protect identifies a camera by it."""
+    d = hashlib.sha256(cam_id.encode()).digest()
+    return ":".join(f"{b:02x}" for b in (0x02, *d[:5]))
+
+
+def _hhmm(v):
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
+        raise ValueError(f"Time must be HH:MM: {v}")
+    return v
+
+
+def _int(v, lo, hi, name):
+    v = int(v)
+    if not lo <= v <= hi:
+        raise ValueError(f"{name} must be from {lo} to {hi}")
+    return v
+
+
+def clean_camera(old, new):
+    """Return `old` updated with the user-editable, validated fields of `new`."""
+    import ipaddress
+    c = {**CAMERA, **old}
+    for k in ("enabled", "wake_on_view"):
+        if k in new:
+            c[k] = bool(new[k])
+    if "name" in new:
+        c["name"] = str(new["name"]).strip()[:40] or c["name"]
+    if "ip" in new:
+        c["ip"] = str(ipaddress.IPv4Address(new["ip"].strip())) if new["ip"].strip() else ""
+    for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun"))):
+        if k in new:
+            if new[k] not in allowed:
+                raise ValueError(f"Bad {k}")
+            c[k] = new[k]
+    if "height" in new:
+        c["height"] = int(new["height"])
+        if c["height"] not in HEIGHTS:
+            raise ValueError("Bad resolution")
+    for k in ("day_start", "day_end"):
+        if k in new:
+            c[k] = _hhmm(new[k])
+    for k, lo, hi in (("hold", 10, 600), ("max_clip", 30, 3600), ("view_time", 30, 3600),
+                      ("sensitivity", 0, 100), ("fps", 5, 30), ("bitrate", 200, 12000)):
+        if k in new:
+            c[k] = _int(new[k], lo, hi, k)
+    if "windows" in new:
+        c["windows"] = [{"days": sorted({_int(d, 0, 6, "day") for d in w["days"]}),
+                         "start": _hhmm(w["start"]), "end": _hhmm(w["end"])}
+                        for w in new["windows"][:30]]
+    return c
+
+
+class Config:
+    def __init__(self, path=None):
+        self.path = path or os.path.join(DATA, "config.json")
+        self.d = copy.deepcopy(DEFAULTS)
+        if os.path.exists(self.path):
+            with open(self.path) as f:
+                self.d.update(json.load(f))
+        self.d["secret"] = self.d["secret"] or secrets.token_hex(32)
+        self.d["onvif"]["password"] = self.d["onvif"]["password"] or secrets.token_hex(8)
+        self.d["cameras"] = [{**CAMERA, **c} for c in self.d["cameras"]]
+        self.save()
+
+    def save(self):
+        folder = os.path.dirname(self.path)
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder)   # mkstemp uses mode 0600
+        with os.fdopen(fd, "w") as f:
+            json.dump(self.d, f, indent=1)
+        os.replace(tmp, self.path)
+
+    def __getitem__(self, k):
+        return self.d[k]
+
+    def __setitem__(self, k, v):
+        self.d[k] = v
+
+    def camera(self, cid):
+        return next((c for c in self.d["cameras"] if c["id"] == cid), None)

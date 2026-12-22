@@ -1,0 +1,44 @@
+# CasaOS: App Store -> Custom Install -> Import. Paste this file.
+# Change the 6 lines marked CHANGE so that they agree with your network.
+name: wyze-protect-bridge
+services:
+  wyze-protect-bridge:
+    image: ghcr.io/daviied/wyze-protect-bridge:latest
+    container_name: wyze-protect-bridge
+    restart: unless-stopped
+    ports:
+      - "8480:8080"
+    environment:
+      TZ: America/Chicago              # CHANGE: your time zone
+      LAN_GATEWAY: 192.168.1.1         # CHANGE: your router
+    volumes:
+      - /DATA/AppData/wyze-protect-bridge:/data
+    cap_add:
+      - NET_ADMIN                      # makes one IP address for each camera
+    sysctls:
+      net.ipv4.conf.all.arp_ignore: "1"
+      net.ipv4.conf.all.arp_announce: "2"
+      net.ipv4.conf.all.rp_filter: "2"
+    networks:
+      default: {}
+      lan:
+        ipv4_address: 192.168.1.240    # CHANGE: a free address for this app
+    x-casaos:
+      architectures: [amd64, arm64]
+      main: wyze-protect-bridge
+      category: Utilities
+      title:
+        en_us: Wyze Protect Bridge
+      description:
+        en_us: Shows Wyze solar cameras in UniFi Protect.
+      port_map: "8480"
+networks:
+  default: {}
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: eth0                     # CHANGE: network card of the server (see "ip route")
+    ipam:
+      config:
+        - subnet: 192.168.1.0/24       # CHANGE: your LAN
+          gateway: 192.168.1.1         # CHANGE: your router

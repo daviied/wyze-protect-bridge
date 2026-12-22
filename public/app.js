@@ -1,0 +1,202 @@
+'use strict';
+const $ = s => document.querySelector(s), main = $('#main');
+let S = null, view = 'cams', camId = null, edit = null, timers = [];
+
+/* el('div.card', {onclick}, ...children): text is always set as text, so names cannot inject HTML */
+function el(tag, props = {}, ...kids) {
+  const [t, ...cls] = tag.split('.'), e = document.createElement(t);
+  if (cls.length) e.className = cls.join(' ');
+  for (const [k, v] of Object.entries(props)) k.startsWith('on') || k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.flat().filter(k => k != null && k !== false));
+  return e;
+}
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/' + path, {method, headers: {'X-Requested-With': 'bridge', 'Content-Type': 'application/json'},
+    body: body && JSON.stringify(body)});
+  const d = await r.json().catch(() => ({error: 'The server did not answer'}));
+  if (r.status === 401) { S = null; await load(); }
+  if (!r.ok) throw Error(d.error || 'Error ' + r.status);
+  return d;
+}
+function toast(m) { const t = $('#toast'); t.textContent = m; t.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 4000); }
+async function act(btn, fn, ok) {
+  if (btn) btn.disabled = true;
+  try { await fn(); if (ok) toast(ok); return true; } catch (e) { toast(e.message); return false; } finally { if (btn) btn.disabled = false; }
+}
+const btn = (text, fn, cls = '', ok) => el('button' + (cls && '.' + cls), {type: 'button', onclick: e => act(e.currentTarget, fn, ok)}, text);
+const field = (label, props, hint) => el('label', {}, el('span', {}, label), el('input', props), hint && el('p.muted', {}, hint));
+const pick = (label, value, opts, onchange) => el('label', {}, el('span', {}, label),
+  el('select', {onchange}, opts.map(([v, t]) => el('option', {value: v, selected: String(v) === String(value)}, t))));
+const check = (label, checked, onchange) => el('label.chk', {}, el('input', {type: 'checkbox', checked, onchange}), el('span', {}, label));
+const every = (ms, fn) => timers.push(setInterval(() => document.hidden || fn(), ms));
+
+async function load() {
+  try { S = await fetch('/api/state').then(r => r.json()); } catch { toast('The server did not answer'); }
+}
+async function go(v, id) { view = v; camId = id; edit = null; await load(); render(); scrollTo(0, 0); }
+function render() {
+  timers.forEach(clearInterval); timers = [];
+  $('#nav').replaceChildren(); main.replaceChildren();
+  if (!S) return main.append(el('p.err', {}, 'The server did not answer.'), btn('Try again', () => go('cams')));
+  if (S.setup || S.login) return gate();
+  for (const [v, t] of [['cams', 'Cameras'], ['set', 'Settings']]) {
+    const b = btn(t, () => go(v)); if (view === v || (v === 'cams' && view === 'cam')) b.setAttribute('aria-current', 'page');
+    $('#nav').append(b);
+  }
+  ({cams, cam, set: settings})[view]();
+}
+function gate() {
+  const first = S.setup;
+  main.append(el('form.card.narrow', {onsubmit: async e => {
+    e.preventDefault(); const p = e.target.pw.value;
+    if (await act(null, () => api(first ? 'setup' : 'login', 'POST', {password: p}))) go(first ? 'set' : 'cams');
+  }}, el('h2', {}, first ? 'Make a password for this app' : 'Log in'),
+    field('Password', {type: 'password', name: 'pw', required: true, minLength: first ? 8 : 1, autocomplete: first ? 'new-password' : 'current-password'},
+      first && 'Use 8 or more characters.'),
+    el('button.pri', {}, first ? 'Save' : 'Log in')));
+}
+
+const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
+function badges(c) {
+  const s = c.status;
+  if (!s) return [el('span.tag.sleep', {}, 'Off')];
+  return [el('span.tag.' + s.state, {}, WORD[s.state] + (WHY[s.reason] ? ' · ' + WHY[s.reason] : '')),
+    s.motion && el('span.tag.motion', {}, 'Motion')];
+}
+function info(c) {
+  const s = c.status;
+  return [c.net_error && el('p.err', {}, 'Network: ' + c.net_error), s && s.error && el('p.err', {}, s.error),
+    s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
+    s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : ''))];
+}
+const shot = c => el('img.shot', {alt: 'Picture from ' + c.name, src: c.status ? `/api/cameras/${c.id}/frame.jpg?${Date.now()}` : '/black.svg'});
+function cams() {
+  if (!S.account.ready) return main.append(el('div.card.narrow', {}, el('h2', {}, 'Connect your Wyze account'),
+    el('p.muted', {}, 'Then you can add cameras.'), btn('Open settings', () => go('set'), 'pri')));
+  if (S.account.error) main.append(el('p.err', {}, S.account.error));
+  const g = el('div.grid'), parts = {};
+  for (const c of S.cameras) {
+    const p = parts[c.id] = {b: el('div.row', {}, badges(c)), i: el('div', {}, info(c)), img: shot(c)};
+    g.append(el('div.card.cam', {}, p.img, el('h2', {}, c.name), p.b, p.i, el('div.row', {}, btn('Open', () => go('cam', c.id), 'pri'),
+      c.status && btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), '', 'Waking the camera'))));
+  }
+  main.append(g);
+  const box = el('div.card', {style: 'margin-top:16px'}, el('h2', {}, 'Add a camera'));
+  box.append(btn('Find cameras', async () => {
+    const list = await api('discover');
+    box.querySelectorAll('.win').forEach(x => x.remove());
+    if (!list.length) toast('No cameras in this account');
+    for (const f of list) {
+      const ip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for ' + f.name});
+      box.append(el('div.win', {}, el('div', {}, f.name, ' ', el('span.muted', {}, f.model)),
+        f.added ? el('p.muted', {}, 'Added') : el('div.row', {}, !S.shared && ip,
+          btn('Add', async () => { const r = await api('cameras', 'POST', {mac: f.mac, ip: ip.value}); await go('cam', r.id); }, 'pri'))));
+    }
+    if (!S.shared) box.append(el('p.muted.win', {}, 'Use a free address that your router does not give to other devices.'));
+  }));
+  main.append(box);
+  every(3000, async () => {
+    await load(); if (view !== 'cams' || !S.cameras) return;
+    for (const c of S.cameras) { const p = parts[c.id]; if (!p) continue;
+      p.b.replaceChildren(...badges(c).filter(Boolean)); p.i.replaceChildren(...info(c).filter(Boolean)); if (c.status) p.img.src = shot(c).src; }
+  });
+}
+
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MODES = [['motion', 'Motion only (best for solar)'], ['schedule', 'Motion + schedule'],
+  ['daynight', '24/7 in the day, motion at night'], ['always', 'Always live (plugged in)']];
+function cam() {
+  const c = S.cameras.find(x => x.id === camId);
+  if (!c) return go('cams');
+  edit = edit || structuredClone(c);
+  const e = edit, set = (k, num) => ev => { const t = ev.target; e[k] = t.type === 'checkbox' ? t.checked : num ? Number(t.value) : t.value; };
+  const img = shot(c), b = el('div.row', {}, badges(c)), i = el('div', {}, info(c));
+  const P = (d, sym, name) => {
+    const x = el('button', {type: 'button', 'aria-label': name}, sym); let down = false;
+    const send = dir => api(`cameras/${c.id}/ptz`, 'POST', {direction: dir}).catch(er => toast(er.message));
+    const stop = () => { if (down) { down = false; send('stop'); } };
+    x.onpointerdown = ev => { x.setPointerCapture(ev.pointerId); down = true; send(d); };
+    x.onpointerup = x.onpointercancel = stop;
+    x.onkeydown = ev => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.repeat) { ev.preventDefault(); down = true; send(d); } };
+    x.onkeyup = x.onblur = stop; return x;
+  };
+  main.append(btn('← Cameras', () => go('cams')), el('div.grid', {style: 'margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start'},
+    el('div.card.cam', {}, img, el('h2', {}, c.name), b, i,
+      c.status && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
+        el('i'), P('down', '▼', 'Tilt down'), el('i')),
+      c.status && el('div.row', {}, btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), 'pri', 'Waking the camera'),
+        btn('Sleep', () => api(`cameras/${c.id}/sleep`, 'POST'), '', 'Back to the set mode'),
+        btn('Test motion', () => api(`cameras/${c.id}/test-motion`, 'POST'), '', 'Motion sent to Protect'))),
+    form()));
+  let busy = false;
+  every(700, () => { if (busy || !c.status) return; busy = true; const n = new Image();
+    n.onload = () => { img.src = n.src; busy = false; }; n.onerror = () => busy = false; n.src = shot(c).src; });
+  every(2500, async () => { await load(); const n = S && S.cameras && S.cameras.find(x => x.id === camId); if (!n || view !== 'cam') return;
+    b.replaceChildren(...badges(n).filter(Boolean)); i.replaceChildren(...info(n).filter(Boolean)); });
+
+  function form() {
+    const f = el('div.card'), again = () => f.replaceWith(form()), stay = k => ev => { set(k)(ev); again(); };
+    f.append(el('h2', {}, 'Camera settings'), check('Camera on', e.enabled, set('enabled')),
+      field('Name', {value: e.name, maxLength: 40, oninput: set('name')}));
+    if (!S.shared) f.append(field('IP address in Protect', {value: e.ip, inputMode: 'decimal', oninput: set('ip')}));
+    f.append(el('h3', {}, 'When to send live video'), pick('Mode', e.mode, MODES, stay('mode')));
+    if (e.mode === 'daynight') {
+      f.append(pick('Day', e.day_source, [['fixed', 'Set times'], ['sun', 'Sunrise to sunset']], stay('day_source')));
+      if (e.day_source === 'fixed') f.append(el('div.two', {}, field('Day starts', {type: 'time', value: e.day_start, onchange: set('day_start')}),
+        field('Day ends', {type: 'time', value: e.day_end, onchange: set('day_end')})));
+    }
+    if (e.mode === 'schedule') {
+      e.windows.forEach((w, n) => f.append(el('div.win', {},
+        el('div.days', {}, DAYS.map((d, k) => el('button', {type: 'button', 'aria-pressed': w.days.includes(k), onclick: () => {
+          w.days = w.days.includes(k) ? w.days.filter(x => x !== k) : [...w.days, k]; again(); }}, d))),
+        el('div.row', {}, el('input', {type: 'time', value: w.start, 'aria-label': 'Start', onchange: v => w.start = v.target.value}), 'to',
+          el('input', {type: 'time', value: w.end, 'aria-label': 'End', onchange: v => w.end = v.target.value}),
+          btn('Remove', () => { e.windows.splice(n, 1); again(); }, 'del')))));
+      f.append(btn('Add a time', () => { e.windows.push({days: [0, 1, 2, 3, 4, 5, 6], start: '08:00', end: '09:00'}); again(); }));
+    }
+    if (e.mode === 'always' || e.mode === 'daynight') f.append(el('p.warn', {}, 'Nonstop video uses more power than the small solar panel makes. Plug the camera in.'));
+    f.append(check('Wake when I open live view in Protect', e.wake_on_view, set('wake_on_view')),
+      el('h3', {}, 'Motion'), el('div.two', {}, field('Stay live after motion (s)', {type: 'number', min: 10, max: 600, value: e.hold, oninput: set('hold', 1)}),
+        field('Longest clip (s)', {type: 'number', min: 30, max: 3600, value: e.max_clip, oninput: set('max_clip', 1)})),
+      field('Sensitivity while live (0 = off)', {type: 'range', min: 0, max: 100, value: e.sensitivity, oninput: set('sensitivity', 1)}),
+      el('h3', {}, 'Quality'), pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source')),
+      el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
+        pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
+        field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
+      el('p.muted', {}, 'If you change the Protect resolution or frame rate, remove the camera from Protect and adopt it again.'),
+      el('div.row.between', {}, btn('Save', async () => { await api('cameras/' + c.id, 'PUT', e); await go('cam', c.id); }, 'pri', 'Saved'),
+        btn('Delete camera', async () => { if (confirm(`Delete ${c.name} from this app?`)) { await api('cameras/' + c.id, 'DELETE'); await go('cams'); } }, 'del')));
+    return f;
+  }
+}
+
+function settings() {
+  const a = S.account, s = S.settings, g = el('div.grid');
+  const send = (path, make, ok) => async ev => { ev.preventDefault(); const F = ev.target;
+    if (await act(F.querySelector('.pri'), () => api(path, 'PUT', make(F)), ok)) go('set'); };
+  g.append(el('form.card', {onsubmit: send('account', F => Object.fromEntries(new FormData(F)), 'Wyze account connected')}, el('h2', {}, 'Wyze account'),
+    a.error && el('p.err', {}, a.error),
+    field('Email', {name: 'email', type: 'email', value: a.email, required: true, autocomplete: 'off'}),
+    field('Password', {name: 'password', type: 'password', autocomplete: 'new-password', placeholder: a.ready ? 'Saved' : ''}),
+    field('API key ID', {name: 'api_id', value: a.api_id, required: true, autocomplete: 'off'}),
+    field('API key', {name: 'api_key', type: 'password', autocomplete: 'new-password', placeholder: a.ready ? 'Saved' : ''}),
+    field('Authenticator secret (only for 2-step login)', {name: 'totp', type: 'password', autocomplete: 'new-password', placeholder: a.totp ? 'Saved' : ''}),
+    el('p.muted', {}, 'Get the API key at ', el('a', {href: 'https://developer-api-console.wyze.com/#/apikey/view', target: '_blank', rel: 'noopener', style: 'color:inherit'}, 'the Wyze developer console'), '.'),
+    el('button.pri', {}, 'Test and save')));
+  const lat = el('input', {name: 'latitude', value: s.latitude ?? '', inputMode: 'decimal'}), lon = el('input', {name: 'longitude', value: s.longitude ?? '', inputMode: 'decimal'});
+  const tz = el('input', {name: 'timezone', value: s.timezone, required: true});
+  g.append(el('div.card', {}, el('h2', {}, 'Add to UniFi Protect'),
+    el('p.muted', {}, 'Turn on third-party camera discovery in the Protect settings. Then adopt the camera with this login.'),
+    el('p', {}, 'User: ', el('code', {}, S.onvif.user)), el('p', {}, 'Password: ', el('code', {}, S.onvif.password)),
+    S.cameras.map(c => el('p.muted', {}, c.name + ': ', el('code', {}, c.address || 'not ready'))),
+    btn('Log out', async () => { await api('logout', 'POST'); await go('cams'); })),
+  el('form.card', {onsubmit: send('settings', F => Object.fromEntries(new FormData(F)), 'Saved')}, el('h2', {}, 'Time and place'),
+    el('label', {}, el('span', {}, 'Time zone'), tz),
+    el('div.two', {}, el('label', {}, el('span', {}, 'Latitude'), lat), el('label', {}, el('span', {}, 'Longitude'), lon)),
+    el('p.muted', {}, 'The place is necessary only for sunrise and sunset.'),
+    el('div.row', {}, el('button.pri', {}, 'Save'), btn('Use this device’s time zone', async () => { tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone; }))));
+  main.append(g);
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+go('cams');

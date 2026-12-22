@@ -1,0 +1,106 @@
+import base64, struct, time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pytest
+
+from app import wyze
+from app.camera import Viewers
+from app.config import CAMERA, Config, clean_camera, virtual_mac
+from app.onvif import direction, duration
+from app.schedule import in_window, mode_live, sun_times
+from app.video import Motion
+
+TZ = "America/Chicago"
+CFG = {"timezone": TZ, "latitude": 42.0, "longitude": -91.6}
+
+
+def at(h, m=0, day=22):
+    return datetime(2026, 12, day, h, m, tzinfo=ZoneInfo(TZ))      # 22 Dec 2026 is a Tuesday
+
+
+def live(now, **kw):
+    return mode_live({**CAMERA, **kw}, CFG, now)
+
+
+def xxtea_encrypt(plain, key):
+    data = plain.encode()
+    n = (len(data) + 3) // 4
+    v = list(struct.unpack(f"<{n}I", data.ljust(n * 4, b"\0"))) + [len(data)]
+    n += 1
+    k, s, z, M = struct.unpack("<4I", key.encode()[:16].ljust(16, b"\0")), 0, v[-1], 0xFFFFFFFF
+    for _ in range(6 + 52 // n):
+        s = s + 0x9E3779B9 & M
+        e = s >> 2 & 3
+        for p in range(n):
+            y = v[(p + 1) % n]
+            z = v[p] = v[p] + (((z >> 5 ^ y << 2) + (y >> 3 ^ z << 4)) ^ ((s ^ y) + (k[p & 3 ^ e] ^ z))) & M
+    return base64.b64encode(struct.pack(f"<{n}I", *v)).decode()
+
+
+def test_modes():
+    assert not live(at(12)) and live(at(3), mode="always")
+    assert live(at(12), mode="daynight") and not live(at(22), mode="daynight") and not live(at(6, 59), mode="daynight")
+    w = [{"days": [1], "start": "22:00", "end": "02:00"}]          # Tuesday, past midnight
+    assert live(at(23), mode="schedule", windows=w) and live(at(1, day=23), mode="schedule", windows=w)
+    assert not live(at(1), mode="schedule", windows=w) and not live(at(2, day=23), mode="schedule", windows=w)
+    assert in_window(0, 0, 0)
+
+
+def test_sun():
+    rise, sset = (t.astimezone(ZoneInfo(TZ)) for t in sun_times(at(0).date(), 42.0, -91.6))
+    assert (rise.hour, sset.hour) == (7, 16) and rise.day == sset.day == 22
+    assert live(at(12), mode="daynight", day_source="sun") and not live(at(17), mode="daynight", day_source="sun")
+    assert sun_times(at(0).date(), 80, 0) is False and sun_times(at(0).date(), -80, 0) is None
+
+
+@pytest.mark.parametrize("text", ["0123456789abcdef0123456789abcdef", "a", base64.b64encode(bytes(range(32))).decode()])
+def test_xxtea(text):
+    assert wyze.xxtea_decrypt(xxtea_encrypt(text, "eyJhbGciOiJSUzI1NiJ9"), "eyJhbGciOiJSUzI1NiJ9") == text
+    with pytest.raises(wyze.WyzeError):
+        wyze.xxtea_decrypt(xxtea_encrypt("0123456789abcdef0123456789abcdef", "right-key-123456"), "wrong-key-123456")
+
+
+def test_totp_rfc6238():
+    assert wyze.totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082"
+
+
+def test_password_hash_is_stable():
+    assert wyze.hash_password("md5:" + wyze.hash_password("x")) == wyze.hash_password("x")
+
+
+def test_viewers():
+    v = Viewers(settle=10)
+    assert v.update(1, 0) and not v.update(1, 11)       # Protect's permanent connection becomes the baseline
+    assert v.update(2, 20)                              # a person opens live view
+    assert not v.update(1, 25)                          # and closes it
+    assert not v.update(0, 26) and not v.update(1, 28)  # Protect reconnects: no wake
+
+
+def test_motion():
+    w, h = 640, 360
+    a = np.full((h, w), 90, np.uint8)
+    b = a.copy()
+    b[100:200, 100:200] = 200
+    for frames, want in (([a] * 6, False), ([a, a, b, a, b, a], True), ([a, a + 40, a + 80, a, a + 40, a], False)):
+        m = Motion(50)
+        m.mute = 0
+        hits = [m.check(f.tobytes(), w, h, 1000 + i) for i, f in enumerate(frames)]
+        assert any(hits) is want
+
+
+def test_onvif_values():
+    assert duration("PT1M30S", 5) == 90 and duration("bad", 5) == 5
+    assert [direction(*p) for p in ((1, 0), (-.5, .1), (0, 1), (.1, -1), (0, 0))] == ["right", "left", "up", "down", None]
+
+
+def test_config(tmp_path):
+    p = str(tmp_path / "c.json")
+    a, b = Config(p), Config(p)
+    assert a["secret"] == b["secret"] and (tmp_path / "c.json").stat().st_mode & 0o777 == 0o600
+    assert virtual_mac("x") == virtual_mac("x") != virtual_mac("y") and int(virtual_mac("x")[:2], 16) & 3 == 2
+    for bad in ({"mode": "x"}, {"day_start": "25:00"}, {"ip": "1.2.3"}, {"fps": 99}, {"height": 5}):
+        with pytest.raises(ValueError):
+            clean_camera(CAMERA, bad)
+    assert clean_camera(CAMERA, {"mac": "evil"})["mac"] == ""
