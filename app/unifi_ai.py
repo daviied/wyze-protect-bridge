@@ -8,8 +8,8 @@ log = logging.getLogger("unifi")
 G5_PRO = ("UVC G5 Pro", "0xa598", "sav837gw", os.environ.get("G5PRO_FIRMWARE", "5.5.45"), "92ebf37.260724.1639")
 AI_PTZ = ("UVC AI PTZ Industrial", "0xa604", "CV25Z", os.environ.get("AIPTZ_FIRMWARE", "5.3.95"), "92ebf37.260724.1639")
 # aresample gives each sound frame an exact time. The browser player of Protect does not start if frames overlap.
-COPY = ("-c:v copy -c:a aac -b:a 32k -ar 16000 -af aresample=async=100:min_hard_comp=1.0 "
-        "-flush_packets 1 -max_interleave_delta 1")
+# Do not add max_interleave_delta here: FLV stops if a picture is written before the first sound, which starts below zero.
+COPY = ("-c:v copy -c:a aac -b:a 32k -ar 16000 -af aresample=async=100:min_hard_comp=1.0 -flush_packets 1")
 STATES = (("Waiting for Protect", "adopt"), ("rejected the adoption token", "rejected"), ("Creating ws connection", "connecting"),
           ("was closed", "connecting"), ("Processing [", "connected"))
 
