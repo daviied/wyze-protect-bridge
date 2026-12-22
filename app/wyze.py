@@ -18,6 +18,7 @@ APP_ID, APP_SECRET = "9319141212m2ik", "wyze_app_secret_key_132"
 WEB_ID, WEB_SECRET = "strv_e7f78e9e7738dc50", "gbJojEBViLklgwyyDikx5ztSvKBXI5oU"
 MOBILE_KEY = "WMXHYf79Nr5gIlt3r0r7p9Tcw5bvs6BB4U8O8nGJ"
 SC = "9f275790cab94a72bd206c8876429f3c"
+TAGS = {101: "person", 102: "vehicle", 103: "animal"}      # results of the AI of Wyze (in the camera or in the cloud)
 SV = {"default": "e1fe392906d54888a9b99b88de4162d7", "events": "782ced6909a44d92a1f70d582bbe88be"}
 
 
@@ -77,6 +78,23 @@ def token_user(token):
         return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("user_id", "")
     except (IndexError, ValueError):
         return ""
+
+
+def found(event):
+    """What the AI of Wyze found. The codes are in the event or in its files, as numbers or as objects."""
+    codes = set()
+
+    def walk(v, inside=False):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, inside or "tag_list" in k)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, inside)
+        elif inside and str(v).isdigit():
+            codes.add(int(v))
+    walk(event)
+    return [TAGS[c] for c in sorted(codes) if c in TAGS]
 
 
 class Wyze:
@@ -228,7 +246,7 @@ class Wyze:
             mac = str(e.get("device_id") or e.get("device_mac") or "").upper()
             ts = int(float(e.get("event_ts") or 0))
             if mac and ts:
-                out.append({"id": str(e.get("event_id") or f"{mac}_{ts}"), "mac": mac, "ts": ts})
+                out.append({"id": str(e.get("event_id") or f"{mac}_{ts}"), "mac": mac, "ts": ts, "found": found(e)})
         return out
 
     async def _web(self, path, payload, info, token):

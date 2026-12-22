@@ -74,6 +74,9 @@ class Model:
         return out
 
 
+WHOLE = [0, 0, 1000, 1000]
+
+
 class Tracker:
     """Gives each object a stable number, and hides things that do not move (a parked car)."""
 
@@ -182,6 +185,10 @@ class Worker:
             post(port, "/motion", {"zones": on})
             st[2], st[3] = now, on
         out, frame, t = cam.out, cam.out.slot, cam.out.t
+        if cam.c["ai_source"] == "wyze":
+            return self._told(cam, port, st, now)
+        if cam.c["ai_source"] == "motion" and not cam.flag:
+            return
         # No type selected: the model does not run. The small tolerance keeps the rate correct for the 0.1 s steps.
         if not cam.c["ai_types"] or frame is None or t - st[1] < 1 / cam.c["ai_rate"] - 0.05 or not out.live:
             return
@@ -200,6 +207,15 @@ class Worker:
         if boxes:
             cam.found = (now, boxes[0]["type"])
         post(port, "/detections", {"frameWallMs": int(t * 1000), "boxes": boxes})
+
+    def _told(self, cam, port, st, now):
+        """The AI of Wyze gives no position, so the box is the full picture. No model runs here."""
+        kinds = [k for k in cam.c["ai_types"] if cam.told.get(k, 0) > now]
+        if kinds and cam.out.live and now - st[1] >= 1:
+            st[1] = now
+            self.error, cam.found = "", (now, kinds[0])
+            post(port, "/detections", {"frameWallMs": int(cam.out.t * 1000), "boxes": [
+                {"type": k, "confidence": 0.9, "coord": WHOLE, "track_id": 2_000_000 + i} for i, k in enumerate(kinds)]})
 
     def close(self):
         self.run = False

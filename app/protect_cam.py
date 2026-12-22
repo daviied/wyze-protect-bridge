@@ -30,6 +30,8 @@ class BridgeCam(RTSPCam):
         for b in boxes:
             x, y, w, h = b["coord"]
             zones = self.smart_zones_containing(b["type"], x + w / 2, y + h)      # the point on the ground
+            if b["coord"] == [0, 0, 1000, 1000]:                                  # no position (AI of Wyze): all zones for this type
+                zones = [z for z, v in (self.smart_detect_zones or {}).items() if v["object_types"] is None or b["type"] in v["object_types"]] or None
             allowed = self.smart_detect_enabled is None or b["type"] in self.smart_detect_enabled
             if allowed and zones != []:
                 keep.append({**b, "zones": zones} if zones else b)

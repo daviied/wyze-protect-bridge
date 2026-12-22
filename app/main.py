@@ -7,7 +7,7 @@ from aiohttp import web
 
 from . import lan, models
 from .blink import Blink, BlinkError
-from .camera import Camera
+from .camera import TOLD, Camera
 from .detect import Worker
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
@@ -204,6 +204,11 @@ class Manager:
                     log.info("%s: Wyze motion event", by_mac[e["mac"]].c["name"])
                     by_mac[e["mac"]].motion("wyze")
                 self.seen[e["id"]] = time.time()
+                for kind in e["found"]:                        # Wyze can add this some seconds after the event
+                    if (key := f"{e['id']} {kind}") not in self.seen and e["mac"] in by_mac:
+                        log.info("%s: Wyze found: %s", by_mac[e["mac"]].c["name"], kind)
+                        by_mac[e["mac"]].told[kind] = time.time() + TOLD
+                    self.seen[key] = time.time()
             self.seen = {k: t for k, t in self.seen.items() if time.time() - t < 600}
 
     async def poll_blink(self):

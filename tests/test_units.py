@@ -162,7 +162,7 @@ def test_unifi_viewer():
     from types import SimpleNamespace as N
     from app.camera import Camera, Viewers
     for protocol, one, two in (("unifi", False, True), ("onvif", True, True)):
-        cam = N(c={"protocol": protocol, "name": "x"}, viewers=Viewers(), viewing=False)
+        cam = N(c={"protocol": protocol, "name": "x"}, viewers=Viewers(), viewing=False, protect_since=0)
         Camera.viewer_count(cam, 1)
         assert cam.viewing == one
         Camera.viewer_count(cam, 2)
@@ -239,3 +239,49 @@ def test_sound():
     assert s.take(1000) == b"\1\2" * 1000 and s.take(1500) == bytes(3000)
     s.add(b"\1\2" * 50000)
     assert len(s.buf) <= Sound.MOST and s.take(100) == b"\1\2" * 100                # old sound goes away, no growing delay
+
+
+def test_joins():
+    from app.camera import Joins
+    j = Joins()
+    assert not j.check("ChangeTalkbackSettings", 1030, 1000) and not j.check("ChangeTalkbackSettings", 1030, 0)      # Protect connects
+    assert j.check("ChangeTalkbackSettings", 2000, 1000) and not j.check("GetRequest", 2000, 1000)
+    hits = [j.check("X", 2000 + 60 * i, 1000) for i in range(30)]
+    assert all(hits[:10]) and not any(hits[10:])                                   # each minute = not a person
+    assert j.check("X", 2000 + 60 * 30 + 3600, 1000)
+
+
+def test_wyze_tags():
+    from app.wyze import found
+    assert found({"tag_list": [101, 103, 999], "event_id": "102"}) == ["person", "animal"]
+    assert found({"file_list": [{"file_id": 101, "ai_tag_list": [{"tag_id": "102"}]}]}) == ["vehicle"]
+    assert found({"tag_list": None}) == found({}) == []
+
+
+def test_ai_source():
+    from types import SimpleNamespace as N
+    from app import detect
+    sent, runs = [], []
+    old, detect.post = detect.post, lambda port, path, body: sent.append(body["boxes"])
+    try:
+        w = detect.Worker.__new__(detect.Worker)
+        w.models, w.error = {"tiny": lambda *a: runs.append(1) or []}, ""
+        cam = N(flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(slot=b"x", t=time.time(), live=True, w=2, h=2, source=None),
+                c={"ai_types": ["person", "vehicle"], "ai_source": "motion", "ai_rate": 5, "ai_model": "tiny", "ai_confidence": 50})
+
+        def one():
+            w._one(cam, 1, [detect.Tracker(), 0, 0, [], time.time() + 99])
+        one()
+        assert not runs
+        cam.flag = True
+        one()
+        assert runs == [1]
+        cam.c["ai_source"] = "wyze"
+        sent.clear()
+        one()
+        assert not sent
+        cam.told = {"vehicle": time.time() + 9, "animal": time.time() + 9}
+        one()
+        assert [b["type"] for b in sent[0]] == ["vehicle"] and runs == [1]
+    finally:
+        detect.post = old

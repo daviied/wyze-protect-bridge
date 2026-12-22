@@ -99,6 +99,9 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
   Blink cloud: it has no place, so it counts for all zones. A sensitivity from Protect replaces the one in the app.
 - Packages, faces and license plates are not possible.
 - The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
+- **Who finds them:** *This server, only during motion* uses much less CPU for a camera that is always live. *Wyze AI* uses the results
+  that Wyze gives with its motion events, with no AI load on the server. Turn on AI detection in the Wyze app; some cameras need a Wyze plan.
+  There is no box and no exact zone, and results come some seconds late.
 - To use less CPU, set fewer **Checks per second**, use the **small** AI model, or select no types (AI off, motion stays on). To select
   one type in place of three gives fewer alerts, but uses the same CPU.
 - AI works only while the camera sends live video. It does not see through the black picture.
@@ -117,8 +120,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 
 - **Live view wake is a best guess.** Protect does not tell a camera that a person is watching. The bridge wakes the
   camera when Protect opens more connections than usual. If your Protect version does not open one, use **Go live**.
-  In the UniFi AI mode, Protect keeps one permanent connection, so this usually does not work: live view is black while the camera
-  sleeps. Use **Always live** for a camera that is plugged in.
+  In the UniFi AI mode, the bridge also uses the setting messages that Protect 7 sends when a viewer joins. The camera then stays
+  live for the **Live view time**. A message that comes more than 10 times in an hour is ignored, to save the battery.
 - Usually the first seconds of motion are black, because the camera must wake.
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt commands come from the Cam Pan v4. They are not confirmed on the Solar Cam Pan.

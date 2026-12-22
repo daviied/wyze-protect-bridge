@@ -170,6 +170,9 @@ function cam() {
       el('p', {}, 'Find:'), ...Object.entries(FOUND).map(([k, t]) => check(t, e.ai_types.includes(k), ev => {
         e.ai_types = Object.keys(FOUND).filter(x => x === k ? ev.target.checked : e.ai_types.includes(x)); })),
       el('p.muted', {}, 'Select none to turn AI off and save the most CPU. One or three types use the same CPU.'),
+      pick('Who finds them', e.ai_source, [['always', 'This server, all the time'], ['motion', 'This server, only during motion (less CPU)'],
+        ...(c.kind === 'wyze' ? [['wyze', 'Wyze AI (no CPU here)']] : [])], stay('ai_source')),
+      e.ai_source === 'wyze' ? el('p.muted', {}, 'Turn on AI detection for this camera in the Wyze app. Some cameras need a Wyze plan. The result comes some seconds late through the Wyze cloud, with no box and no exact zone.') : '',
       pick('Checks per second', e.ai_rate, [[1, '1 (least CPU)'], [2, '2'], [3, '3 (normal)'], [5, '5 (most CPU)']], set('ai_rate', 1)),
       pick('AI model', e.ai_model, [['tiny', 'Normal: finds more'], ['nano', 'Small: less CPU, misses more']], set('ai_model')),
       field('Lowest AI score (%)', {type: 'number', min: 20, max: 95, value: e.ai_confidence, oninput: set('ai_confidence', 1)}, 'A higher score gives fewer false alerts.'),
@@ -191,8 +194,9 @@ function cam() {
     }
     if (c.model === 'ME_WCO3' && (e.mode === 'always' || e.mode === 'daynight')) f.append(el('p.warn', {}, 'Nonstop video uses more power than the small solar panel makes. Plug the camera in.'));
     if (c.kind === 'blink') f.append(el('p.warn', {}, 'Blink ends each live view after some minutes. The app then opens a new one. Much live video empties the batteries quickly.'));
-    if (e.protocol === 'unifi' && e.mode !== 'always') f.append(el('p.warn', {}, 'With “UniFi camera: motion and AI”, the app usually cannot see that you open live view in Protect. The live view is black while the camera sleeps. Push “Go live” in this app, or select “Always live” if the camera is plugged in.'));
+    if (e.protocol === 'unifi' && e.mode !== 'always') f.append(el('p.warn', {}, 'With “UniFi camera: motion and AI”, the camera wakes for the live view time below when Protect tells it about a viewer. Not each Protect version does this. If the live view stays black, push “Go live” in this app.'));
     f.append(check('Wake when I open live view in Protect', e.wake_on_view, set('wake_on_view')),
+      field('Live view time (s)', {type: 'number', min: 30, max: 3600, value: e.view_time, oninput: set('view_time', 1)}),
       el('h3', {}, 'Motion'), el('div.two', {}, field('Stay live after motion (s)', {type: 'number', min: 10, max: 600, value: e.hold, oninput: set('hold', 1)}),
         field('Longest clip (s)', {type: 'number', min: 30, max: 3600, value: e.max_clip, oninput: set('max_clip', 1)})),
       field('Sensitivity while live (0 = off)', {type: 'range', min: 0, max: 100, value: e.sensitivity, oninput: set('sensitivity', 1)}),

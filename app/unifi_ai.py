@@ -1,5 +1,5 @@
 """Runs app.protect_cam for one camera and follows its state."""
-import asyncio, logging, os, re, shutil, socket, sys
+import asyncio, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
 
@@ -50,10 +50,15 @@ class UnifiCam:
             line = ""
             async for raw in self.proc.stdout:
                 line = re.sub(r"\x1b\[[\d;]*m", "", raw.decode(errors="replace")).strip()
-                self.state = next((s for t, s in STATES if t in line), self.state)
+                old, self.state = self.state, next((s for t, s in STATES if t in line), self.state)
+                if self.state != "connected":
+                    self.cam.protect_since = 0
+                elif old != "connected":
+                    self.cam.protect_since = time.time()
                 fn = re.search(r"Processing \[(\w+)\]", line)
                 if fn and fn[1] != "ubnt_avclient_time":
                     log.info("%s: message from Protect: %s", self.cam.c["name"], fn[1])
+                    self.cam.protect_says(fn[1])
                 log.debug("%s: %s", self.cam.c["name"], re.sub(r"//\S+@", "//", line))
             code = await self.proc.wait()
             log.warning("%s: the UniFi connection stopped with code %s: %s", self.cam.c["name"], code, re.sub(r"//\S+@", "//", line)[:200])

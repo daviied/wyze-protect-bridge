@@ -228,6 +228,35 @@ async def flow(main, cfg, ctx, tmp):
             assert list(enter["zonesStatus"]) == ["7"] and enter["descriptors"][0]["coord"][0] > 470
             assert [m["payload"]["levels"] for m in con.msgs[n:] if m["functionName"] == "EventSmartMotion" and m["payload"]["edgeType"] == "start"] == [{"4": 100}]
 
+            # the AI of Wyze: no position, so it counts for the zone, with no model here
+            async def left():
+                return len(con.events("EventSmartDetect", "leave")) >= 2 or None
+            await until(left, 20, "person leaves the zone")
+            await call("PUT", f"cameras/{cid}", {"ai_source": "wyze", "mode": "always"})
+            n = len(con.msgs)
+            await asyncio.sleep(1)
+            assert not await seen()
+            vc.told["person"] = time.time() + 3
+            assert list((await until(seen, 10, "person from Wyze"))[0]["zonesStatus"]) == ["7"]
+
+            # a viewer joins -> the camera wakes
+            await call("PUT", f"cameras/{cid}", {"mode": "motion"})
+            await call("POST", f"cameras/{cid}/sleep")
+
+            async def state(want):
+                return (await cam())["status"]["state"] == want or None
+            await until(lambda: state("sleep"), 10, "sleep")
+            vc.protect_since -= 60
+            await con.send("GetRequest", {"what": "snapshot", "uri": f"https://{NVR}:7442/up"})
+            await asyncio.sleep(1)
+            assert await state("sleep")
+            await con.send("ChangeTalkbackSettings", {"bindPort": 7004})      # the user turned the wake off
+            await asyncio.sleep(1)
+            assert await state("sleep")
+            await call("PUT", f"cameras/{cid}", {"wake_on_view": True})
+            await con.send("ChangeTalkbackSettings", {"bindPort": 7004})
+            await until(lambda: state("live"), 10, "wake for the viewer")
+
             # adopt again: the old identity is gone
             await call("POST", f"cameras/{cid}/readopt")
             await until(lambda: unifi("adopt"), 20, "adopt again")
@@ -253,7 +282,7 @@ def test_worker(monkeypatch):
     a = np.frombuffer(raw, np.uint8)
     n = 960 * 360
     out = N(slot=None, t=0, live=True, w=960, h=360, source=None)
-    cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny"}, active_zones=lambda: [], found=(0, ""))
+    cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny", "ai_source": "always"}, active_zones=lambda: [], found=(0, ""))
     w = N(models={}, error="")
     st = [Tracker(), 0, 0, [], time.time() + 99]
     for i in range(5):                                        # the whole picture moves to the right

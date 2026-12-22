@@ -23,7 +23,7 @@ DEFAULTS = {
 }
 CAMERA = {
     "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "sound": False, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
-    "protocol": "onvif", "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny",
+    "protocol": "onvif", "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
@@ -73,7 +73,7 @@ def clean_camera(old, new):
     if "ip" in new:
         c["ip"] = str(ipaddress.IPv4Address(new["ip"].strip())) if new["ip"].strip() else ""
     for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun")),
-                       ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi")), ("ai_model", ("tiny", "nano"))):
+                       ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi")), ("ai_model", ("tiny", "nano")), ("ai_source", ("always", "motion", "wyze"))):
         if k in new:
             if new[k] not in allowed:
                 raise ValueError(f"Bad {k}")

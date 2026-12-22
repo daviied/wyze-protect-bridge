@@ -14,6 +14,7 @@ log = logging.getLogger("camera")
 ROTATE = 50 * 60          # the Agora token is good for 60 minutes: change over before that
 BLINK_FIRST = 120          # Blink can need up to 2 minutes to start
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
+TOLD = 30                 # seconds that a result of the Wyze AI is used
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
 OUTPUT_KEYS = ("height", "fps", "bitrate", "sound", "protocol")
 WALK = 10                 # seconds that the person in the virtual camera walks
@@ -37,6 +38,28 @@ class Viewers:
         return count > self.base
 
 
+class Joins:
+    """Finds an opened live view from the messages that Protect sends to a UniFi camera.
+
+    Protect 7 sends some settings again when a viewer joins. Some messages have other causes, and one that comes
+    again and again is not a person: it must not keep a camera on a battery awake.
+    """
+    OTHER = {"ubnt_avclient_hello", "ubnt_avclient_paramAgreement", "ubnt_avclient_time", "GetRequest", "NetworkStatus", "AnalyticsTest",
+             "UpdateUsernamePassword", "UpdateFirmwareRequest", "Reboot", "ContinuousMove", "GetCurrentPosition", "Preset", "Home"}
+    START, MOST = 60, 10                    # seconds after the connection with no result; uses of one message in an hour
+
+    def __init__(self):
+        self.times = {}
+
+    def check(self, fn, now, since):
+        if fn in self.OTHER or not since or now - since < self.START:
+            return False
+        t = self.times[fn] = [x for x in self.times.get(fn, []) if now - x < 3600]
+        if not t or now - t[-1] > 5:        # some messages at the same time are one use
+            t.append(now)
+        return len(t) <= self.MOST
+
+
 class Camera:
     def __init__(self, cfg, c, wyze, rtsp, signal_url="", blink=None):
         self.cfg, self.c, self.wyze, self.rtsp, self.blink = cfg, c, wyze, rtsp, blink
@@ -50,6 +73,8 @@ class Camera:
         self.motion_since = self.retry_at = self.fails = 0
         self.error, self.reason = "", "sleep"
         self.viewers, self.viewing = Viewers(), False
+        self.joins, self.protect_since = Joins(), 0  # UniFi mode: when Protect connected
+        self.told = {}                              # what the AI of Wyze found, and until when to use it
         self.listeners = set()          # ONVIF event subscriptions
         self.flag = False
         self.live_seconds, self.live_day, self.tick_at = 0, "", 0
@@ -102,10 +127,19 @@ class Camera:
     def viewer_count(self, n):
         if self.c["protocol"] == "unifi":        # Protect always has one connection for its recordings
             self.viewers.base = max(1, self.viewers.base)
+            if time.time() - self.protect_since < Joins.START:      # the streams that Protect starts itself
+                self.viewers.base = max(n, self.viewers.base)
         viewing = self.viewers.update(n, time.time())
         if viewing and not self.viewing:
             log.info("%s: live view opened", self.c["name"])
         self.viewing = viewing
+
+    def protect_says(self, fn):
+        """A message from Protect in the UniFi mode."""
+        if self.c["wake_on_view"] and self.joins.check(fn, time.time(), self.protect_since):
+            if time.time() > self.view_until:
+                log.info("%s: live view opened (%s)", self.c["name"], fn)
+            self.wake()
 
     def ptz(self, action, params):
         """Send a pan/tilt command. If the camera sleeps, wake it and send the last command later."""
