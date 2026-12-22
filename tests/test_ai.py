@@ -215,8 +215,8 @@ def test_worker(monkeypatch):
     a = np.frombuffer(raw, np.uint8)
     n = 960 * 360
     out = N(slot=None, t=0, live=True, w=960, h=360, source=None)
-    cam = N(out=out, c={"ai_confidence": 40}, flag=False, found=(0, ""))
-    w = N(model=None, error="")
+    cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny"}, flag=False, found=(0, ""))
+    w = N(models={}, error="")
     st = [Tracker(), 0, 0, False]
     for i in range(5):                                        # the whole picture moves to the right
         planes = [np.roll(p, s, 1) for p, s in ((a[:n].reshape(360, 960), 80 * i), (a[n:n * 5 // 4].reshape(180, 480), 40 * i),
@@ -224,4 +224,9 @@ def test_worker(monkeypatch):
         out.slot, out.t = b"".join(p.tobytes() for p in planes), 1000 + i
         detect.Worker._one(w, cam, 1, st)
     assert [p for p, _ in sent] == ["/detections"] * 5 and sent[0][1]["boxes"] == []
-    assert sent[-1][1]["frameWallMs"] == 1004000 and {b["type"] for b in sent[-1][1]["boxes"]} >= {"animal"}
+    assert sent[-1][1]["frameWallMs"] == 1004000 and {b["type"] for b in sent[-1][1]["boxes"]} == {"animal"}
+    out.t += 0.5                                              # too early for 1 check per second
+    detect.Worker._one(w, cam, 1, st)
+    cam.c["ai_types"], out.t = [], 2000                       # AI off
+    detect.Worker._one(w, cam, 1, st)
+    assert len(sent) == 5

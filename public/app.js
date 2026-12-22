@@ -59,7 +59,7 @@ function gate() {
 const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
 const FOUND = {person: 'Person', vehicle: 'Vehicle', animal: 'Animal'};
 const UNIFI = {adopt: 'Ready. Open Protect and adopt this camera (UniFi camera, not third-party).', rejected: 'Protect rejected the login. Remove the camera from Protect, then push “Adopt again”.',
-  connecting: 'Connecting to Protect…', connected: 'Connected to Protect. AI is on.', stopped: 'The connection to Protect stopped. The app tries again.'};
+  connecting: 'Connecting to Protect…', connected: 'Connected to Protect.', stopped: 'The connection to Protect stopped. The app tries again.'};
 const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', blink: 'Internet (Blink)', virtual: 'Virtual'};
 function badges(c) {
   const s = c.status;
@@ -71,6 +71,7 @@ function info(c) {
   const s = c.status;
   return [c.net_error && el('p.err', {}, 'Network: ' + c.net_error), s && s.error && el('p.err', {}, s.error),
     c.unifi && el(c.unifi === 'connected' ? 'p.muted' : 'p.warn', {}, UNIFI[c.unifi]),
+    s && s.damaged > 2 && el('p.warn', {}, `${s.damaged}% of the pictures from Blink have lost data. The app hides them. Move the camera nearer to the Wi-Fi router.`),
     s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
     s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}`)];
 }
@@ -164,6 +165,11 @@ function cam() {
     f.append(pick('Connection to Protect', e.protocol, [['onvif', 'Third-party camera: motion only'], ['unifi', 'UniFi camera: motion and AI']], stay('protocol')));
     if (e.protocol === 'unifi') f.append(el('p.muted', {}, 'Finds people, vehicles and animals. If you change the connection, remove the camera from Protect and adopt it again.'),
       !S.settings.nvr && el('p.err', {}, 'First set the address of the Protect console in Settings.') || '',
+      el('p', {}, 'Find:'), ...Object.entries(FOUND).map(([k, t]) => check(t, e.ai_types.includes(k), ev => {
+        e.ai_types = Object.keys(FOUND).filter(x => x === k ? ev.target.checked : e.ai_types.includes(x)); })),
+      el('p.muted', {}, 'Select none to turn AI off and save the most CPU. One or three types use the same CPU.'),
+      pick('Checks per second', e.ai_rate, [[1, '1 (least CPU)'], [2, '2'], [3, '3 (normal)'], [5, '5 (most CPU)']], set('ai_rate', 1)),
+      pick('AI model', e.ai_model, [['tiny', 'Normal: finds more'], ['nano', 'Small: less CPU, misses more']], set('ai_model')),
       field('Lowest AI score (%)', {type: 'number', min: 20, max: 95, value: e.ai_confidence, oninput: set('ai_confidence', 1)}, 'A higher score gives fewer false alerts.'),
       c.unifi ? btn('Adopt again', () => api(`cameras/${c.id}/readopt`, 'POST'), '', 'The camera waits for Protect') : '');
     f.append(el('h3', {}, 'When to send live video'), pick('Mode', e.mode, MODES, stay('mode')));
@@ -193,6 +199,7 @@ function cam() {
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
         pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
+      c.kind !== 'blink' ? '' : check('Hide the Blink logo (blurs that corner)', e.hide_logo, set('hide_logo')),
       el('p.muted', {}, 'If you change the Protect resolution or frame rate, remove the camera from Protect and adopt it again.'),
       el('div.row.between', {}, btn('Save', async () => { await api('cameras/' + c.id, 'PUT', e); await go('cam', c.id); }, 'pri', 'Saved'),
         btn('Delete camera', async () => { if (confirm(`Delete ${c.name} from this app?`)) { await api('cameras/' + c.id, 'DELETE'); await go('cams'); } }, 'del')));

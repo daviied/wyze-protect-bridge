@@ -182,7 +182,9 @@ class Output:
     def _cmd(self):
         g = str(self.fps * 2)
         x = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
-             "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "2"]
+             "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "2",
+             # One slice for each picture. The live view of Protect shows only the first slice, and smears the rest.
+             "-x264-params", "sliced-threads=0:slices=1"]
 
         def out(label, rate, name):
             return ["-map", label, *x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",

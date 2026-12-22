@@ -141,3 +141,17 @@ def test_blink_token(monkeypatch):
             await b._ready()
         await b.close()
     asyncio.run(go())
+
+
+def test_one_slice(tmp_path):
+    """Protect's live view shows only the first slice of a picture."""
+    import re, subprocess
+    from app.video import Output
+    out = Output.__new__(Output)
+    out.url, out.w, out.h, out.fps, out.rate = str(tmp_path), 1920, 1080, 15, 3000
+    cmd = [str(tmp_path / "x.h264") if a.endswith("/main") else str(tmp_path / "y.h264") if a.endswith("/sub") else a for a in out._cmd()]
+    cmd = " ".join(cmd).replace("-f rtsp -rtsp_transport tcp", "-f h264").split(" ")
+    subprocess.run(cmd, input=b"\x50" * (1920 * 1080 * 3 // 2) * 8, check=True)
+    for f in ("x.h264", "y.h264"):
+        kinds = [m[0] & 31 for m in re.findall(b"\0\0\1(.)", (tmp_path / f).read_bytes(), re.S)]
+        assert sum(k in (1, 5) for k in kinds) == 8

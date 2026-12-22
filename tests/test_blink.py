@@ -38,7 +38,8 @@ async def immi(r, w):
     try:
         while True:
             b = await p.stdout.readexactly(188 * 7)
-            w.write(b"\0" + bytes(4) + len(b).to_bytes(4, "big") + b)
+            for part in (b[:500], b[500:]):                    # a TS packet can continue in the next block
+                w.write(b"\0" + bytes(4) + len(part).to_bytes(4, "big") + part)
             await w.drain()
     except (OSError, asyncio.IncompleteReadError):
         pass
@@ -129,6 +130,7 @@ async def flow(main, cfg, ctx, tmp):
                 return (await cam())["state"] == want
             await until(lambda: state("live"), 25, "live")
             assert await luma(url) > 60
+            assert (await cam())["damaged"] == 0
             assert HEADERS[0][8:12] == b"G8T1" and b"LVTOKEN" in HEADERS[0]
 
             # sleep: the live view ends at Blink too. A clip of that live view does not wake the camera.
@@ -146,3 +148,49 @@ async def flow(main, cfg, ctx, tmp):
         await runner.cleanup()
         srv.close()
         await fr.cleanup()
+
+
+def test_damage():
+    """Lost packets: the filter gives only pictures that are identical to the originals."""
+    import random
+    from app.sources import TsGuard
+
+    def ff(*a, data=None):
+        return subprocess.run(["ffmpeg", "-v", "error", *a], input=data, capture_output=True).stdout
+    for codec in ("libx264", "libx265"):
+        ts = ff("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15", "-t", "12", "-c:v", codec, "-preset", "ultrafast", "-g", "15", "-bf", "0",
+                "-pix_fmt", "yuv420p", "-f", "mpegts", "-")
+
+        def pictures(d):
+            raw = ff("-f", "mpegts", "-i", "-", "-fps_mode", "passthrough", "-f", "rawvideo", "-", data=d)
+            return [hash(raw[i:i + 345600]) for i in range(0, len(raw), 345600)]
+        good = pictures(ts)
+        g = TsGuard()
+        same = b"".join(g.feed(ts[i:i + 1316]) for i in range(0, len(ts), 1316)) + g.flush()
+        assert pictures(same) == good and g.damaged == 0 and g.pictures == 180
+
+        rnd, packets = random.Random(3), [ts[i:i + 188] for i in range(0, len(ts), 188)]
+        lost = [p for i, p in enumerate(packets) if i < 10 or rnd.random() > 5 / len(packets)]
+        assert set(pictures(b"".join(lost))) - set(good)                         # without the filter there is damage
+        g = TsGuard()
+        out = pictures(b"".join(g.feed(p) for p in lost) + g.flush())
+        assert g.gaps and len(out) > 60 and not set(out) - set(good)
+
+
+def test_logo():
+    from app.sources import Decoded
+
+    class Logo(Decoded):
+        def _run(self):
+            self._frames(self._decode("-f", "lavfi", "-i", "color=gray:s=640x360:r=5,drawbox=x=6:y=5:w=56:h=22:color=white:t=fill,"
+                                      "drawbox=x=300:y=200:w=50:h=50:color=white:t=fill", "-frames:v", "1"))
+            self.dead = True
+    for hide in (True, False):
+        got = []
+        s = Logo(None, 640, 360, lambda _, f: got.append(f), hide)
+        end = time.time() + 10
+        while not s.dead and time.time() < end:
+            time.sleep(0.05)
+        s.close()
+        y = got[0][:640 * 360]
+        assert (y[15 * 640 + 30] < 135) == hide and y[220 * 640 + 320] > 200       # only the logo goes away

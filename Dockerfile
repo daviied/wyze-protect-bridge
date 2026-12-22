@@ -24,6 +24,8 @@ COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-ai.txt && pip install --no-cache-dir --no-deps -r requirements-bridge.txt
 ADD --chmod=644 --checksum=sha256:427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7 \
     https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx /opt/models/yolox_tiny.onnx
+ADD --chmod=644 --checksum=sha256:c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d \
+    https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx /opt/models/yolox_nano.onnx
 COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
 COPY --from=go2rtc /usr/local/bin/go2rtc /usr/local/bin/go2rtc
 COPY --from=agora /opt/agora /opt/agora
@@ -33,7 +35,7 @@ RUN go2rtc --version
 RUN LD_LIBRARY_PATH=$AGORA_LIBS python -c "from agora.rtc.agora_service import AgoraService; from agora.rtc.rtc_connection import RTCConnection"
 COPY app app
 COPY public public
-RUN python -c "import app.protect_cam; from app.detect import Model; Model()"
+RUN python -c "import app.protect_cam; from app.detect import Model, MODEL; Model(); Model(MODEL.replace('tiny', 'nano'))"
 VOLUME /data
 EXPOSE 8080 8554
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"

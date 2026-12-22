@@ -59,7 +59,10 @@ Do not open the app to the internet without a VPN or an HTTPS proxy.
   seconds, or 30 seconds for USB storage. Thus the start of the motion is not in Protect.
 - Motion needs a Blink subscription, or a Sync Module with USB storage. The camera must be armed in Blink.
 - Blink ends a live view after some minutes. The app then opens a new one, with a short black gap.
+- If Blink loses data (usually weak Wi-Fi), the app holds the last good picture for up to 5 seconds and does not show a smeared one.
+  The camera page shows how many pictures were damaged.
 - Live video empties AA batteries quickly. Use **Motion only**.
+- **Hide the Blink logo** blurs the top left corner of the picture. The logo is part of the video, so the picture below it is lost.
 - There is no pan/tilt. Video always goes through the Blink servers.
 
 ## Test with no camera
@@ -91,6 +94,8 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 
 - Packages, faces and license plates are not possible.
 - The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
+- To use less CPU, set fewer **Checks per second**, use the **small** AI model, or select no types (AI off, motion stays on). To select
+  one type in place of three gives fewer alerts, but uses the same CPU.
 - AI works only while the camera sends live video. It does not see through the black picture.
 - A parked car is hidden until it moves. A person must be in two pictures.
 - Protect must be able to connect to the camera address on TCP 443 and UDP 10001. `NET_MODE=shared` does not work with this.

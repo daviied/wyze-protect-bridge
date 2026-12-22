@@ -144,7 +144,7 @@ class Camera:
         if path == "virtual":
             return VirtualSession(self.c["name"], self.c["fps"], w, h, frame, self.walking)
         if path == "blink":
-            return BlinkSession(await self.blink.stream(mac), w, h, frame)
+            return BlinkSession(await self.blink.stream(mac), w, h, frame, self.c["hide_logo"])
         if path == "lake":
             return Session({**await self.wyze.session(mac, model), "resolution": self.c["source"]}, w, h, frame)
         if path == "webrtc":
@@ -263,7 +263,7 @@ class Camera:
             self.session = self.next = None
 
     def source_changed(self, old):
-        keys = ("kind", "mac", "model", "path") + (() if self.path == "lake" else ("source",))
+        keys = ("kind", "mac", "model", "path", "hide_logo") + (() if self.path == "lake" else ("source",))
         return any(old[k] != self.c[k] for k in keys)
 
     async def update(self, c):
@@ -285,9 +285,14 @@ class Camera:
         self.stop()
         await self.loop.run_in_executor(None, self.out.close)
 
+    def damaged(self):
+        """Percent of the pictures of this live view that arrived with lost data (Blink only)."""
+        g = getattr(self.session, "guard", None)
+        return round(100 * g.damaged / g.pictures) if g and g.pictures > 30 else 0
+
     def status(self):
         state = "live" if self.out.live else "sleep" if self.reason == "sleep" else "waking"
         return {"state": state, "reason": self.reason, "motion": self.flag, "error": self.error,
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
-                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz,
+                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "damaged": self.damaged(),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else ""}

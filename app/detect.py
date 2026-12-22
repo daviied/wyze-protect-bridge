@@ -134,10 +134,10 @@ def motion_zones(port):
 class Worker:
     """One thread for all cameras. cams() gives (camera, sink port) pairs."""
 
-    PERIOD = 0.33
+    PERIOD = 0.1
 
     def __init__(self, cams):
-        self.cams, self.model, self.run, self.error = cams, None, True, ""
+        self.cams, self.models, self.run, self.error = cams, {}, True, ""
         self.state = {}                                       # camera: [tracker, frame time, motion post time, motion on]
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -162,15 +162,19 @@ class Worker:
             post(port, "/motion", {"zones": motion_zones(port) if cam.flag else []})
             st[2], st[3] = now, cam.flag
         out, frame, t = cam.out, cam.out.slot, cam.out.t
-        if frame is None or t == st[1] or not out.live:
+        # No type selected: the model does not run. The small tolerance keeps the rate correct for the 0.1 s steps.
+        if not cam.c["ai_types"] or frame is None or t - st[1] < 1 / cam.c["ai_rate"] - 0.05 or not out.live:
             return
         st[1] = t
         truth = getattr(out.source, "truth", None)            # the virtual camera knows where its person is
         if truth:
             boxes = truth()
         else:
-            self.model = self.model or Model()
-            boxes = self.model(frame, out.w, out.h, cam.c["ai_confidence"] / 100)
+            size = cam.c["ai_model"]
+            if size not in self.models:
+                self.models[size] = Model(MODEL.replace("tiny", size))
+            boxes = self.models[size](frame, out.w, out.h, cam.c["ai_confidence"] / 100)
+        boxes = [b for b in boxes if b["type"] in cam.c["ai_types"]]
         self.error = ""
         boxes = st[0].update(boxes, now)
         if boxes:

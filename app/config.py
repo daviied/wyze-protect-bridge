@@ -21,8 +21,8 @@ DEFAULTS = {
     "cameras": [],
 }
 CAMERA = {
-    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True,
-    "protocol": "onvif", "ai_confidence": 50,
+    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "hide_logo": False,
+    "protocol": "onvif", "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
@@ -64,7 +64,7 @@ def clean_camera(old, new):
     """Return `old` updated with the user-editable, validated fields of `new`."""
     import ipaddress
     c = {**CAMERA, **old}
-    for k in ("enabled", "wake_on_view"):
+    for k in ("enabled", "wake_on_view", "hide_logo"):
         if k in new:
             c[k] = bool(new[k])
     if "name" in new:
@@ -72,7 +72,7 @@ def clean_camera(old, new):
     if "ip" in new:
         c["ip"] = str(ipaddress.IPv4Address(new["ip"].strip())) if new["ip"].strip() else ""
     for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun")),
-                       ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi"))):
+                       ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi")), ("ai_model", ("tiny", "nano"))):
         if k in new:
             if new[k] not in allowed:
                 raise ValueError(f"Bad {k}")
@@ -86,9 +86,11 @@ def clean_camera(old, new):
             c[k] = _hhmm(new[k])
     for k, lo, hi in (("hold", 10, 600), ("max_clip", 30, 3600), ("view_time", 30, 3600),
                       ("sensitivity", 0, 100), ("fps", 5, 30), ("bitrate", 200, 12000),
-                      ("auto_motion", 0, 1440), ("ai_confidence", 20, 95)):
+                      ("auto_motion", 0, 1440), ("ai_confidence", 20, 95), ("ai_rate", 1, 5)):
         if k in new:
             c[k] = _int(new[k], lo, hi, k)
+    if "ai_types" in new:
+        c["ai_types"] = [t for t in CAMERA["ai_types"] if t in new["ai_types"]]
     if "windows" in new:
         c["windows"] = [{"days": sorted({_int(d, 0, 6, "day") for d in w["days"]}),
                          "start": _hhmm(w["start"]), "end": _hhmm(w["end"])}

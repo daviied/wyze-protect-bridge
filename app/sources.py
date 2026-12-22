@@ -20,7 +20,8 @@ def clean_error(text):
 class Decoded:
     """A session whose video comes from ffmpeg."""
 
-    def __init__(self, source, w, h, on_frame):
+    def __init__(self, source, w, h, on_frame, hide_logo=False):
+        self.hide_logo = hide_logo
         self.source, self.w, self.h, self.on_frame = source, w, h, on_frame
         self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
         self.rx = self.dec = None
@@ -44,6 +45,8 @@ class Decoded:
     def _decode(self, *args, stdin=subprocess.DEVNULL):
         vf = (f"scale={self.w}:{self.h}:force_original_aspect_ratio=decrease,"
               f"pad={self.w}:{self.h}:-1:-1,format=yuv420p")
+        if self.hide_logo:                      # the Blink logo, top left. Fill it with the colors around it
+            vf += f",delogo=x=2:y=2:w={self.w * 105 // 1000}:h={self.h * 9 // 100}"
         return self._spawn("dec", ["ffmpeg", "-v", "error", "-threads", "2", *args, "-an", "-vf", vf, "-fps_mode", "passthrough",
                                    "-f", "rawvideo", "-"], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
@@ -113,23 +116,91 @@ class Go2rtcSession(Decoded):
             pass
 
 
+class TsGuard:
+    """Lets only undamaged pictures through. After lost data, it waits for the next good key picture.
+
+    A damaged picture has a smeared bottom, and all pictures up to the next key picture show the same damage.
+    """
+
+    LONGEST = 5                                  # seconds. Then a damaged picture is better than none
+
+    def __init__(self):
+        self.pid, self.hevc, self.cc = None, False, None
+        self.buf, self.bad, self.wait = [], False, time.monotonic()
+        self.pictures = self.damaged = self.gaps = 0
+
+    def key(self):
+        es = b"".join(p[4 + (1 + p[4] if p[3] & 32 else 0):] for p in self.buf)
+        i = es.find(b"\0\0\1", 6)
+        while 0 <= i < len(es) - 3:
+            n = es[i + 3]
+            if 16 <= n >> 1 & 63 <= 21 if self.hevc else n & 31 == 5:
+                return True
+            i = es.find(b"\0\0\1", i + 3)
+        return False
+
+    def flush(self):
+        """The picture in the buffer is complete."""
+        if not self.buf:
+            return b""
+        self.pictures += 1
+        self.damaged += self.bad
+        out, now = b"".join(self.buf), time.monotonic()
+        if self.bad:
+            self.wait = self.wait or now
+        elif self.wait and self.key():
+            self.wait = 0
+        self.buf, self.bad = [], False
+        return b"" if self.wait and now - self.wait < self.LONGEST else out
+
+    def feed(self, data):
+        out = []
+        for i in range(0, len(data) - 187, 188):
+            p = data[i:i + 188]
+            pid, start, load = (p[1] & 31) << 8 | p[2], p[1] & 64, p[3] & 16
+            at = 4 + (1 + p[4] if p[3] & 32 else 0)
+            if start and load and self.pid is None and p[at:at + 3] == b"\0\0\1" and p[at + 3] & 0xF0 == 0xE0:
+                self.pid = pid
+            if pid != self.pid:
+                if start and load and p[at + 1:at + 2] == b"\2":            # program map: find the codec
+                    self.hevc = b"\x24" in p[at + 13:at + 14]
+                out.append(p)
+                continue
+            if load:
+                cc, jump = p[3] & 15, p[3] & 32 and p[4] and p[5] & 128
+                if p[1] & 128 or self.cc is not None and not jump and cc not in (self.cc, self.cc + 1 & 15):
+                    self.gaps += 1
+                    self.bad = True                                        # the end of this picture is lost
+                    if start:                                              # maybe the start of this one also
+                        out.append(self.flush())
+                        self.wait = self.wait or time.monotonic()
+                self.cc = cc
+            if start:
+                out.append(self.flush())
+            self.buf.append(p)
+        return b"".join(out)
+
+
 class BlinkSession(Decoded):
     """`source` is a blinkpy live stream. It gives MPEG-TS data on the event loop."""
 
     def begin(self):
-        self.loop, self.q = asyncio.get_running_loop(), queue.Queue(400)
+        self.loop, self.q, self.guard = asyncio.get_running_loop(), queue.Queue(400), TsGuard()
         self.task = asyncio.create_task(self._read())
         threading.Thread(target=self._run, daemon=True).start()
 
     async def _read(self):
         try:
             async for data in self.source.iter_mpegts():
-                self.q.put_nowait(data)
+                if data := self.guard.feed(data):
+                    self.q.put_nowait(data)
         except queue.Full:
             self.error = "The computer is too slow to decode the video"
         except (OSError, ValueError, asyncio.TimeoutError) as e:
             self.error = f"Blink stream: {type(e).__name__}"
         finally:
+            g = self.guard
+            log.info("Blink video: %s pictures, %s damaged, %s gaps, %s blocks dropped", g.pictures, g.damaged, g.gaps, getattr(self.source, "dropped", 0))
             self.dead = True
             self.loop.run_in_executor(None, self.close)
 

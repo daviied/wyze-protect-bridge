@@ -16,6 +16,26 @@ logging.getLogger("blinkpy").setLevel("CRITICAL")            # its messages can 
 KINDS = {"cameras": "default", "owls": "mini", "doorbells": "doorbell"}
 
 
+class LiveStream(BlinkLiveStream):
+    """blinkpy drops each block that does not start with 0x47. This is wrong if a TS packet continues in the next block."""
+
+    rest, dropped = b"", 0
+
+    async def _read_packet(self):
+        kind, data = await super()._read_packet()
+        if kind != 0 or not data:
+            return kind, data
+        whole = lambda d: d and all(d[i] == 0x47 for i in range(0, len(d), 188))
+        if self.rest and whole(self.rest + data):
+            data = self.rest + data
+        elif self.rest or not whole(data):
+            self.dropped += 1
+            data = data if whole(data) else b""
+        n = len(data) // 188 * 188
+        self.rest = data[n:]
+        return kind, data[:n]
+
+
 class BlinkError(WyzeError):
     pass
 
@@ -132,7 +152,7 @@ class Blink:
         if not server.startswith("immis://"):
             raise BlinkError("This camera uses an old Blink stream type that is not supported")
         cam = SimpleNamespace(serial=d.serial, network_id=d.network_id, sync=SimpleNamespace(blink=self.api))
-        return BlinkLiveStream(cam, r)
+        return LiveStream(cam, r)
 
     async def events(self, since):
         """Clips in the Blink cloud (subscription). Each clip is one motion event."""
