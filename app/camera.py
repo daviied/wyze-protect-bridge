@@ -55,16 +55,27 @@ class Camera:
         self.live_seconds, self.live_day, self.tick_at = 0, "", 0
         self.ptz_cmd = self.turning = None
         self.starting = None
+        self.zones, self.zone_until = None, {}  # motion zones from Protect, and until when each one has motion
         self.loop = asyncio.get_running_loop()
         self.open_output()
 
     def open_output(self):
         self.out = Output({**self.c, "_w": HEIGHTS[self.c["height"]]}, f"{self.rtsp}/{self.c['id']}",
-                          lambda: self.loop.call_soon_threadsafe(self.motion, "picture"))
+                          lambda zones: self.loop.call_soon_threadsafe(self.motion, "picture", zones))
+        self.out.zones = self.zones
 
     # ---- triggers
-    def motion(self, source):
+    def set_zones(self, zones):
+        self.zones = self.out.zones = zones
+
+    def active_zones(self):
+        now, on = time.time(), dict(self.zone_until)
+        return sorted(z for z in self.zones or {} if on.get("*", 0) > now or on.get(z, 0) > now)
+
+    def motion(self, source, zones=("*",)):
+        """"*" = the place is not known, for example motion from the cloud."""
         now = time.time()
+        self.zone_until = {**self.zone_until, **{z: now + MOTION_FLAG for z in zones}}
         if source == "wyze":
             self.walk_at = self.auto_at = now
         self.flag_until = now + MOTION_FLAG

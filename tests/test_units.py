@@ -198,3 +198,32 @@ def test_look():
     assert clean({"brightness": 500, "flip": 1, "zoom": 3}) == {**NEUTRAL, "brightness": 100, "flip": True}
     m = Look({"mirror": 1}, w, h)
     assert m.box([100, 200, 50, 60]) == [850, 200, 50, 60] and m.direction("left") == "right" and m.direction("up") == "up"
+
+
+def test_motion_zones():
+    """Motion counts only in the zones where it happens."""
+    w, h = 640, 360
+    a = np.full((h, w), 90, np.uint8)
+    b = a.copy()
+    b[100:200, 60:160] = 200                                                       # something on the left
+    left, right = ((0, 0), (500, 0), (500, 1000), (0, 1000)), ((500, 0), (1000, 0), (1000, 1000), (500, 1000))
+
+    def run(zones):
+        m, out = Motion(50), set()
+        m.mute = 0
+        for i, f in enumerate([a, a, b, a, b, a]):
+            out |= set(m.check(f.tobytes(), w, h, 1000 + i, zones))
+        return out
+    assert run(None) == {"*"}
+    assert run({"1": (left, None), "2": (right, None)}) == {"1"}
+    assert run({"2": (right, 100)}) == set() and run({"1": (left, 0)}) == set()
+
+
+def test_zone_state():
+    from types import SimpleNamespace as N
+    from app.camera import Camera
+    cam = N(zones={"1": 0, "2": 0}, zone_until={}, cooldown=0, motion_until=0, flag_until=0, c={"hold": 10}, update_flag=lambda: None)
+    Camera.motion(cam, "picture", ["2"])
+    assert Camera.active_zones(cam) == ["2"]
+    Camera.motion(cam, "wyze")                                                     # the cloud does not know the place
+    assert Camera.active_zones(cam) == ["1", "2"]

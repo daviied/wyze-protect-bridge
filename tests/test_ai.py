@@ -205,6 +205,24 @@ async def flow(main, cfg, ctx, tmp):
             await con.send("ChangeIspSettings", {**isp, "contrast": 60})
             await image(brightness=70, contrast=60, mirror=True)
 
+            # zones: a new motion zone reaches the app, and a person counts only in the detection zone (right half)
+            right = [500, 0, 1000, 0, 1000, 1000, 500, 1000]
+            await call("PUT", f"cameras/{cid}", {"image": {"mirror": False}})
+            await con.send("ChangeSmartMotionSettings", {"enable": True, "zones": {"4": {"coord": right, "sensitivity": 80}}})
+            await con.send("ChangeSmartDetectSettings", {"zones": {"7": {"coord": right, "objectTypes": ["person"]}}})
+
+            async def zones():
+                return vc.out.zones == {"4": (((500, 0), (1000, 0), (1000, 1000), (500, 1000)), 80)}
+            await until(zones, 8, "motion zones")
+            n = len(con.msgs)
+            await call("POST", f"cameras/{cid}/test-motion")
+
+            async def seen():
+                return [m["payload"] for m in con.msgs[n:] if m["functionName"] == "EventSmartDetect" and m["payload"]["edgeType"] == "enter"]
+            enter = (await until(seen, 20, "person in the zone"))[0]
+            assert list(enter["zonesStatus"]) == ["7"] and enter["descriptors"][0]["coord"][0] > 470
+            assert [m["payload"]["levels"] for m in con.msgs[n:] if m["functionName"] == "EventSmartMotion" and m["payload"]["edgeType"] == "start"] == [{"4": 100}]
+
             # adopt again: the old identity is gone
             await call("POST", f"cameras/{cid}/readopt")
             await until(lambda: unifi("adopt"), 20, "adopt again")
@@ -230,9 +248,9 @@ def test_worker(monkeypatch):
     a = np.frombuffer(raw, np.uint8)
     n = 960 * 360
     out = N(slot=None, t=0, live=True, w=960, h=360, source=None)
-    cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny"}, flag=False, found=(0, ""))
+    cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny"}, active_zones=lambda: [], found=(0, ""))
     w = N(models={}, error="")
-    st = [Tracker(), 0, 0, False]
+    st = [Tracker(), 0, 0, [], time.time() + 99]
     for i in range(5):                                        # the whole picture moves to the right
         planes = [np.roll(p, s, 1) for p, s in ((a[:n].reshape(360, 960), 80 * i), (a[n:n * 5 // 4].reshape(180, 480), 40 * i),
                                                 (a[n * 5 // 4:].reshape(180, 480), 40 * i))]

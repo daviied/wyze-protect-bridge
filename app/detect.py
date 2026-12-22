@@ -119,14 +119,28 @@ def post(port, path, body):
         c.close()
 
 
+def number(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 else None
+
+
 def motion_zones(port):
+    """The motion zones that the user drew in Protect: {id: (points, sensitivity)}. None = not known now."""
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         c.request("GET", "/settings")
-        zones = (json.loads(c.getresponse().read()).get("ChangeSmartMotionSettings") or {}).get("zones")
-        return [str(z) for z in zones] if isinstance(zones, dict) else []
-    except (OSError, ValueError, AttributeError):
-        return []
+        conf = json.loads(c.getresponse().read()).get("ChangeSmartMotionSettings")
+        if conf is None:
+            return None
+        out = {}
+        for z, v in (conf.get("zones") or {}).items():
+            at = v.get("coord") or [] if isinstance(v, dict) else None
+            if at is not None:                                # a zone with no points is the full picture
+                points = tuple(zip(at[::2], at[1::2])) if len(at) >= 6 else ((0, 0), (1000, 0), (1000, 1000), (0, 1000))
+                own = number(v.get("sensitivity"))
+                out[str(z)] = (points, number(conf.get("sensitivity")) if own is None else own)
+        return out
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
     finally:
         c.close()
 
@@ -138,7 +152,7 @@ class Worker:
 
     def __init__(self, cams):
         self.cams, self.models, self.run, self.error = cams, {}, True, ""
-        self.state = {}                                       # camera: [tracker, frame time, motion post time, motion on]
+        self.state = {}                                       # camera: [tracker, frame time, motion post time, motion zones, settings time]
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -149,7 +163,7 @@ class Worker:
             self.state = {k: v for k, v in self.state.items() if any(k is c for c, _ in cams)}
             for cam, port in cams:
                 try:
-                    self._one(cam, port, self.state.setdefault(cam, [Tracker(), 0, 0, False]))
+                    self._one(cam, port, self.state.setdefault(cam, [Tracker(), 0, 0, [], 0]))
                 except Exception as e:                        # one bad picture must not stop the others
                     if self.error != str(e):
                         log.exception("detection")
@@ -158,9 +172,15 @@ class Worker:
 
     def _one(self, cam, port, st):
         now = time.time()
-        if (cam.flag or st[3]) and (now - st[2] > 1 or cam.flag != st[3]):
-            post(port, "/motion", {"zones": motion_zones(port) if cam.flag else []})
-            st[2], st[3] = now, cam.flag
+        if now - st[4] > 3:
+            st[4], zones = now, motion_zones(port)
+            if zones is not None and zones != cam.zones:
+                log.info("%s: %s motion zones from Protect", cam.c["name"], len(zones))
+                cam.set_zones(zones)
+        on = cam.active_zones()
+        if on != st[3] or on and now - st[2] > 1:
+            post(port, "/motion", {"zones": on})
+            st[2], st[3] = now, on
         out, frame, t = cam.out, cam.out.slot, cam.out.t
         # No type selected: the model does not run. The small tolerance keeps the rate correct for the 0.1 s steps.
         if not cam.c["ai_types"] or frame is None or t - st[1] < 1 / cam.c["ai_rate"] - 0.05 or not out.live:

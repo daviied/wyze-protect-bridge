@@ -42,29 +42,47 @@ def read_exact(f, n):
 
 
 class Motion:
-    """Compares small grey pictures. Returns True when a sufficient part of the picture changed."""
+    """Compares small grey pictures. Returns the zones where a sufficient part changed ("*" = no zones are set)."""
 
     def __init__(self, sensitivity):
-        self.sens, self.ref, self.hits, self.mute, self.t = sensitivity, None, 0, time.time() + 4, 0
+        self.sens, self.ref, self.hits, self.mute, self.t = sensitivity, None, {}, time.time() + 4, 0
+        self.zones, self.masks = None, {}
 
-    def check(self, frame, w, h, now=None):
+    def _masks(self, zones, shape):
+        """zones: {id: (points from 0 to 1000, sensitivity or None)}"""
+        from PIL import Image, ImageDraw
+        self.zones, self.masks, self.hits = zones, {}, {}
+        for z, (points, sens) in (zones or {}).items():
+            im = Image.new("1", (shape[1] * 4, shape[0] * 4))
+            ImageDraw.Draw(im).polygon([(x / 1000 * im.width, y / 1000 * im.height) for x, y in points], fill=1)
+            mask = np.array(im).reshape(shape[0], 4, shape[1], 4).mean((1, 3)) >= 0.5      # cells that are mostly in the zone
+            if mask.any():
+                self.masks[z] = (mask, self.sens if sens is None else sens)
+        if not zones:
+            self.masks["*"] = (np.ones(shape, bool), self.sens)
+
+    def check(self, frame, w, h, now=None, zones=None):
         now = now or time.time()
         if not self.sens or now - self.t < 0.25:
-            return False
+            return []
         self.t = now
         s = max(1, h // 216)
         g = np.frombuffer(frame, np.uint8, w * h).reshape(h, w)[::s, ::s].astype(np.float32)
         gh, gw = g.shape[0] // 4, g.shape[1] // 4
         g = g[:gh * 4, :gw * 4].reshape(gh, 4, gw, 4).mean((1, 3))
         if self.ref is None or now < self.mute:       # exposure settles, or the camera turns
-            self.ref, self.hits = g, 0
-            return False
+            self.ref, self.hits = g, {}
+            return []
         d = g - self.ref
-        changed = (np.abs(d - np.median(d)) > 12).mean()
+        changed = np.abs(d - np.median(d)) > 12
         self.ref = self.ref * 0.7 + g * 0.3
-        limit = 0.08 * (0.03 ** (self.sens / 100))    # 8 % of the picture down to 0.24 %
-        self.hits = self.hits + 1 if limit < changed else 0
-        return self.hits >= 2
+        if zones != self.zones or not self.masks:
+            self._masks(zones, g.shape)
+        for z, (mask, sens) in self.masks.items():
+            limit = 0.08 * (0.03 ** (sens / 100))     # 8 % of the zone down to 0.24 %
+            n = (changed & mask).sum()
+            self.hits[z] = self.hits.get(z, 0) + 1 if sens and n >= 2 and n > limit * mask.sum() else 0
+        return [z for z, n in self.hits.items() if n >= 2]
 
 
 class Session:
@@ -154,6 +172,7 @@ class Output:
         self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
         self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
+        self.zones = None                         # motion zones from Protect
         self.motion, self.look = Motion(cam["sensitivity"]), Look(cam["image"], self.w, self.h)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -171,8 +190,8 @@ class Output:
             return
         data = self.look(data)
         self.slot, self.t = data, time.time()
-        if self.motion.check(data, self.w, self.h):
-            self.on_motion()
+        if zones := self.motion.check(data, self.w, self.h, zones=self.zones):
+            self.on_motion(zones)
 
     @property
     def live(self):

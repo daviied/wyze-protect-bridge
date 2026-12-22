@@ -92,6 +92,9 @@ UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the object
 4. When the app shows "Ready", adopt the camera in Protect.
 5. In Protect, turn on person, vehicle and animal detection for the camera, and draw a smart detection zone.
 
+- **Zones:** draw motion zones and smart detection zones in Protect. The app uses both. A person, vehicle or animal is in a zone if
+  the bottom center of its box is in the zone. Motion outside all motion zones is ignored, except motion that comes from the Wyze or
+  Blink cloud: it has no place, so it counts for all zones. A sensitivity from Protect replaces the one in the app.
 - Packages, faces and license plates are not possible.
 - The G5 Pro and the AI PTZ are 4K models. Protect can still show "4K" as the model data, but the video has the size that you set.
 - To use less CPU, set fewer **Checks per second**, use the **small** AI model, or select no types (AI off, motion stays on). To select
