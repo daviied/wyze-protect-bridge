@@ -221,10 +221,13 @@ def jpeg(output, width=640):
     from PIL import Image
     w, h, f = output.w, output.h, output.current()
     a = np.frombuffer(f, np.uint8)
-    y = a[:w * h].reshape(h, w)[::2, ::2]
+    y = a[:w * h].reshape(h, w)
     u = a[w * h:w * h * 5 // 4].reshape(h // 2, w // 2)
     v = a[w * h * 5 // 4:].reshape(h // 2, w // 2)
-    im = Image.merge("YCbCr", [Image.fromarray(np.ascontiguousarray(p)) for p in (y, u, v)])
+    if width * 2 <= w:                                       # a small picture: use half of the pixels, it is faster
+        y = y[::2, ::2]
+    y, u, v = (Image.fromarray(np.ascontiguousarray(p)) for p in (y, u, v))
+    im = Image.merge("YCbCr", [y, u.resize(y.size), v.resize(y.size)])
     if im.width > width:
         im = im.resize((width, width * h // w))
     b = io.BytesIO()

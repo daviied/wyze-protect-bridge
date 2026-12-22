@@ -1,5 +1,5 @@
 """Web app, camera manager and MediaMTX control."""
-import asyncio, hashlib, hmac, json, logging, os, secrets, time
+import asyncio, hashlib, hmac, json, logging, os, secrets, shutil, time
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -8,8 +8,10 @@ from aiohttp import web
 from . import lan, models
 from .blink import Blink, BlinkError
 from .camera import Camera
+from .detect import Worker
 from .config import Config, check_password, clean_camera, hash_password, virtual_mac
-from .onvif import Device, Discovery
+from .onvif import Device, Discovery, direction
+from .unifi_ai import UnifiCam
 from .video import jpeg
 from .wyze import Wyze, WyzeError
 from .wyze import hash_password as wyze_hash
@@ -34,7 +36,8 @@ class Manager:
         self.blink_new = None                  # a login that waits for its code
         self.lock = asyncio.Lock()
         self.pub = secrets.token_hex(16)
-        self.mtx = None
+        self.mtx = self.ai = None
+        self.key = secrets.token_urlsafe(24)   # for calls from the child processes
         self.seen, self.poll_ok, self.poll_error = {}, 0, ""
 
     # ---- MediaMTX
@@ -89,16 +92,36 @@ class Manager:
             else:
                 await cam.update(c)
             dev = self.devs.get(cid)
-            if dev and dev[0].host == (HOST_IP if SHARED else c["ip"]):
+            if dev and dev[0].key == self.net_key(cam):
                 return
             await self._net_down(cid)
             await self._net_up(cam)
 
-    async def _net_up(self, cam):
+    def net_key(self, cam):
         c = cam.c
+        if c["protocol"] == "unifi":
+            return ("unifi", c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.has_ptz)
+        return ("onvif", HOST_IP if SHARED else c["ip"])
+
+    def ai_folder(self, cid):
+        return os.path.join(os.path.dirname(os.path.abspath(self.cfg.path)), "unifi", cid)
+
+    async def _net_up(self, cam):
+        c, unifi = cam.c, cam.c["protocol"] == "unifi"
         self.net_error.pop(c["id"], None)
         try:
-            if SHARED:
+            if unifi:
+                if not self.cfg["nvr"]:
+                    raise RuntimeError("Set the address of the Protect console in Settings")
+                if not c["ip"]:
+                    raise RuntimeError("Set a camera IP address")
+                if not SHARED:
+                    await asyncio.to_thread(lan.up, c, GATEWAY)
+                dev, bind = UnifiCam(cam, c["ip"], self.cfg["nvr"], self.ai_folder(c["id"]), f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
+                                     f"http://127.0.0.1:{PORT}/internal/{self.key}"), c["ip"]
+                self.ai = self.ai or Worker(lambda: [(d.cam, d.sink) for d, _, _ in list(self.devs.values())
+                                                     if isinstance(d, UnifiCam) and d.state == "connected"])
+            elif SHARED:
                 used = {d.port for d, _, _ in self.devs.values()}
                 port = next(p for p in range(ONVIF, ONVIF + 100) if p not in used)
                 dev, ifname, bind = Device(cam, self.cfg, HOST_IP, port, RTSP), None, "0.0.0.0"
@@ -107,9 +130,10 @@ class Manager:
                     raise RuntimeError("Set a camera IP address")
                 ifname = await asyncio.to_thread(lan.up, c, GATEWAY)
                 dev, bind = Device(cam, self.cfg, c["ip"], 80, RTSP), c["ip"]
+            dev.key = self.net_key(cam)
             await dev.start(bind)
             disc = None
-            if not SHARED:
+            if not SHARED and not unifi:
                 disc = await Discovery.start(dev, ifname, c["ip"])
             self.devs[c["id"]] = (dev, disc, dict(c))
         except (RuntimeError, OSError) as e:
@@ -134,6 +158,16 @@ class Manager:
     async def remove(self, cid):
         async with self.lock:
             await self._remove(cid)
+
+    async def readopt(self, cid):
+        async with self.lock:
+            dev = self.devs.get(cid)
+            if not dev or not isinstance(dev[0], UnifiCam):
+                raise ValueError("This camera does not use UniFi AI")
+            cam = self.cams[cid]
+            await self._net_down(cid)
+            dev[0].forget()
+            await self._net_up(cam)
 
     async def tick(self):
         while True:
@@ -215,6 +249,8 @@ class Manager:
             c.wyze, c.retry_at = self.wyze, 0
 
     async def close(self):
+        if self.ai:
+            self.ai.close()
         for cid in list(self.cams):
             await self.remove(cid)
         await self.wyze.close()
@@ -310,13 +346,14 @@ async def state(req):
     cams = []
     for c in cfg["cameras"]:
         dev = m.devs.get(c["id"])
-        cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "", "net_error": m.net_error.get(c["id"], ""),
+        cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "",
+                     "unifi": getattr(dev[0], "state", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
     return web.json_response({
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
-        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"]},
+        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"]},
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
 
@@ -388,8 +425,15 @@ async def settings(req):
     lat, lon = (None if d.get(k) in (None, "") else float(d[k]) for k in ("latitude", "longitude"))
     if (lat is None) != (lon is None) or lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("Bad latitude or longitude")
-    cfg.d.update(timezone=d["timezone"], latitude=lat, longitude=lon)
+    nvr = str(d.get("nvr", cfg["nvr"])).strip()
+    if nvr:
+        import ipaddress
+        nvr = str(ipaddress.IPv4Address(nvr))
+    cfg.d.update(timezone=d["timezone"], latitude=lat, longitude=lon, nvr=nvr)
     cfg.save()
+    for c in cfg["cameras"]:
+        if c["protocol"] == "unifi":
+            await req.app["m"].apply(c)
     return web.json_response({"ok": True})
 
 
@@ -498,6 +542,7 @@ async def delete(req):
     cfg["cameras"].remove(c)
     cfg.save()
     await req.app["m"].remove(c["id"])
+    shutil.rmtree(req.app["m"].ai_folder(c["id"]), ignore_errors=True)
     return web.json_response({"ok": True})
 
 
@@ -523,6 +568,34 @@ async def sleep(req):
 @routes.post("/api/cameras/{id}/test-motion")
 async def test_motion(req):
     running(req).motion("wyze")
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/cameras/{id}/readopt")
+async def readopt(req):
+    await req.app["m"].readopt(get_cam(req)["id"])
+    return web.json_response({"ok": True})
+
+
+def child(req):
+    if not hmac.compare_digest(req.match_info["key"].encode(), req.app["m"].key.encode()):
+        raise web.HTTPNotFound()
+    return running(req)
+
+
+@routes.get("/internal/{key}/frame/{id}")
+async def child_frame(req):
+    body = await asyncio.to_thread(jpeg, child(req).out, 1920)
+    return web.Response(body=body, content_type="image/jpeg")
+
+
+@routes.post("/internal/{key}/ptz/{id}")
+async def child_ptz(req):
+    cam, d = child(req), await req.json()
+    to = direction(float(d["x"]), float(d["y"]))
+    if to != cam.turning:                                     # Protect repeats the command while the user holds the control
+        cam.turning = to
+        cam.ptz(*(("move-position", {"direction": to, "step": 1000}) if to else ("stop-move-position", {})))
     return web.json_response({"ok": True})
 
 

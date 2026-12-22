@@ -176,6 +176,14 @@ class VirtualSession:
         d = (msg.get("params") or {}).get("direction") if "move-position" in msg.get("action", "") else None
         self.v = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}.get(d, (0, 0))
 
+    def truth(self):
+        """The person in the picture, in the format of the AI detector."""
+        p = self.walking()
+        if p is None or not self.first:
+            return []
+        fw = 1000 / 16
+        return [{"type": "person", "confidence": 0.95, "coord": [int(p * (1000 - fw) + fw / 4), 445, int(fw / 2), 388]}]
+
     def _planes(self, im):
         y, cb, cr = (np.array(p) for p in im.convert("YCbCr").split())
         lim = lambda a: (16 + a.astype(np.uint16) * 219 // 255).astype(np.uint8)

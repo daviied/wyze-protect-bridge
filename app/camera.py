@@ -41,6 +41,7 @@ class Camera:
         self.span = (0, 0)                                  # last live session
         self.signal_url, self.signals = signal_url, {}      # one-time WebRTC data for go2rtc
         self.path_no = self.path_fails = 0
+        self.found = (0, "")                                # last AI detection: time, type
         self.walk_at, self.auto_at = 0, time.time()
         self.out = self.session = self.next = None
         self.motion_until = self.view_until = self.flag_until = self.cooldown = 0
@@ -50,7 +51,7 @@ class Camera:
         self.listeners = set()          # ONVIF event subscriptions
         self.flag = False
         self.live_seconds, self.live_day, self.tick_at = 0, "", 0
-        self.ptz_cmd = None
+        self.ptz_cmd = self.turning = None
         self.starting = None
         self.loop = asyncio.get_running_loop()
         self.open_output()
@@ -288,4 +289,5 @@ class Camera:
         state = "live" if self.out.live else "sleep" if self.reason == "sleep" else "waking"
         return {"state": state, "reason": self.reason, "motion": self.flag, "error": self.error,
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
-                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz}
+                "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz,
+                "found": self.found[1] if time.time() - self.found[0] < 3 else ""}

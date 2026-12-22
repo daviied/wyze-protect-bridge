@@ -1,0 +1,10 @@
+# UniFi AI. protect-camera-bridge is installed with --no-deps (see Dockerfile); these are the packages it needs.
+onnxruntime>=1.23,<2
+backoff
+coloredlogs
+cryptography>=42
+semver
+packaging
+uiprotect
+websockets>=9.0.1,<13
+https://github.com/zkonge/flvlib3/archive/5f7ba118afb25da3b2053fe8caa3e0e0eefe7c07.zip

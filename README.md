@@ -5,7 +5,8 @@ cameras and a virtual test camera also work with it.
 
 ## Status
 
-- Tested: the app, all modes, RTSP, ONVIF, motion flags, and camera IP addresses, with **simulated** cameras and a simulated Wyze cloud.
+- Tested: the app, all modes, RTSP, ONVIF, motion flags, AI events, and camera IP addresses, with **simulated** cameras, a simulated Wyze
+  cloud and a simulated Protect.
 - Not tested: real cameras and a real UniFi Protect. Wyze has no public API for this. Wyze can change it at any time.
 
 ## How it works
@@ -77,6 +78,24 @@ Do not open the app to the internet without a VPN or an HTTPS proxy.
 
 If you change the resolution or frame rate, remove the camera from Protect and adopt it again.
 
+## UniFi AI: people, vehicles and animals
+
+Protect accepts only plain motion from third-party (ONVIF) cameras. With **UniFi camera: motion and AI**, Protect sees the camera as a
+UniFi G5 Pro (or an AI PTZ if the camera has pan/tilt). The app finds the objects on the server and sends them to Protect.
+
+1. In **Settings**, type the IP address of the Protect console.
+2. In the camera settings, set **Connection to Protect** to **UniFi camera: motion and AI**.
+3. If the camera is already in Protect, remove it there.
+4. When the app shows "Ready", adopt the camera in Protect.
+5. In Protect, turn on person, vehicle and animal detection for the camera, and draw a smart detection zone.
+
+- Packages, faces and license plates are not possible.
+- AI works only while the camera sends live video. It does not see through the black picture.
+- A parked car is hidden until it moves. A person must be in two pictures.
+- Protect must be able to connect to the camera address on TCP 443 and UDP 10001. `NET_MODE=shared` does not work with this.
+- This is not an official function. A Protect update can stop it. Ubiquiti does not support it.
+- If the camera does not connect again, remove it from Protect, push **Adopt again**, and adopt it.
+
 ## Limits
 
 - **Live view wake is a best guess.** Protect does not tell a camera that a person is watching. The bridge wakes the
@@ -102,6 +121,7 @@ internet stops. Login and Wyze motion events use the cloud.
 | `TZ` | `UTC` | First time zone. You can change it in the app |
 | `LAN_GATEWAY` | – | Router. Necessary if Protect is on a different subnet |
 | `RTSP_PORT` | `8554` | RTSP port |
+| `G5PRO_FIRMWARE`, `AIPTZ_FIRMWARE` | `5.5.45`, `5.3.95` | Firmware version that Protect sees (UniFi AI) |
 | `LOG_LEVEL` | `INFO` | `DEBUG` also shows Agora SDK messages |
 | `NET_MODE` | – | `shared`: no camera IP addresses. ONVIF uses ports 8081, 8082… on `HOST_IP`. Protect then accepts only one camera |
 
@@ -110,11 +130,13 @@ Passwords and keys are in `/data/config.json` (mode 0600).
 ## Development
 
 ```sh
-pip install -r requirements.txt pytest
-MEDIAMTX=/path/to/mediamtx GO2RTC=/path/to/go2rtc python -m pytest
+pip install -r requirements.txt -r requirements-ai.txt pytest && pip install --no-deps -r requirements-bridge.txt
+MEDIAMTX=/path/to/mediamtx GO2RTC=/path/to/go2rtc AI_MODEL=/path/to/yolox_tiny.onnx AI_PHOTO=/path/to/dog.jpg python -m pytest
 ```
 
 The image contains the Agora server SDK (its own license) MediaMTX (MIT) and
-[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Blink support uses [blinkpy](https://github.com/fronzbot/blinkpy) (MIT). Protocol data comes from
+[go2rtc](https://github.com/AlexxIT/go2rtc) (MIT). Blink support uses [blinkpy](https://github.com/fronzbot/blinkpy) (MIT). The UniFi AI
+connection is [protect-camera-bridge](https://github.com/smitty078/protect-camera-bridge) (MIT). The AI model is
+[YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache-2.0). Protocol data comes from
 [wyzeapy](https://github.com/SecKatie/wyzeapy) and [docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge).
 This project has no connection to Wyze, Blink or Ubiquiti.

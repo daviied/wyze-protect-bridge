@@ -57,16 +57,20 @@ function gate() {
 }
 
 const WORD = {live: 'Live', sleep: 'Sleep', waking: 'Waking'}, WHY = {mode: 'mode', motion: 'motion', view: 'live view'};
+const FOUND = {person: 'Person', vehicle: 'Vehicle', animal: 'Animal'};
+const UNIFI = {adopt: 'Ready. Open Protect and adopt this camera (UniFi camera, not third-party).', rejected: 'Protect rejected the login. Remove the camera from Protect, then push “Adopt again”.',
+  connecting: 'Connecting to Protect…', connected: 'Connected to Protect. AI is on.', stopped: 'The connection to Protect stopped. The app tries again.'};
 const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', blink: 'Internet (Blink)', virtual: 'Virtual'};
 function badges(c) {
   const s = c.status;
   if (!s) return [el('span.tag.sleep', {}, 'Off')];
   return [el('span.tag.' + s.state, {}, WORD[s.state] + (WHY[s.reason] ? ' · ' + WHY[s.reason] : '')),
-    s.motion && el('span.tag.motion', {}, 'Motion')];
+    s.motion && el('span.tag.motion', {}, 'Motion'), s.found && el('span.tag.motion', {}, FOUND[s.found])];
 }
 function info(c) {
   const s = c.status;
   return [c.net_error && el('p.err', {}, 'Network: ' + c.net_error), s && s.error && el('p.err', {}, s.error),
+    c.unifi && el(c.unifi === 'connected' ? 'p.muted' : 'p.warn', {}, UNIFI[c.unifi]),
     s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
     s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}`)];
 }
@@ -157,6 +161,11 @@ function cam() {
     f.append(el('h2', {}, 'Camera settings'), check('Camera on', e.enabled, set('enabled')),
       field('Name', {value: e.name, maxLength: 40, oninput: set('name')}));
     if (!S.shared) f.append(field('IP address in Protect', {value: e.ip, inputMode: 'decimal', oninput: set('ip')}));
+    f.append(pick('Connection to Protect', e.protocol, [['onvif', 'Third-party camera: motion only'], ['unifi', 'UniFi camera: motion and AI']], stay('protocol')));
+    if (e.protocol === 'unifi') f.append(el('p.muted', {}, 'Finds people, vehicles and animals. If you change the connection, remove the camera from Protect and adopt it again.'),
+      !S.settings.nvr && el('p.err', {}, 'First set the address of the Protect console in Settings.') || '',
+      field('Lowest AI score (%)', {type: 'number', min: 20, max: 95, value: e.ai_confidence, oninput: set('ai_confidence', 1)}, 'A higher score gives fewer false alerts.'),
+      c.unifi ? btn('Adopt again', () => api(`cameras/${c.id}/readopt`, 'POST'), '', 'The camera waits for Protect') : '');
     f.append(el('h3', {}, 'When to send live video'), pick('Mode', e.mode, MODES, stay('mode')));
     if (e.mode === 'daynight') {
       f.append(pick('Day', e.day_source, [['fixed', 'Set times'], ['sun', 'Sunrise to sunset']], stay('day_source')));
@@ -220,7 +229,8 @@ function settings() {
     el('p', {}, 'User: ', el('code', {}, S.onvif.user)), el('p', {}, 'Password: ', el('code', {}, S.onvif.password)),
     S.cameras.map(c => el('p.muted', {}, c.name + ': ', el('code', {}, c.address || 'not ready'))),
     btn('Log out', async () => { await api('logout', 'POST'); await go('cams'); })),
-  el('form.card', {onsubmit: send('settings', F => Object.fromEntries(new FormData(F)), 'Saved')}, el('h2', {}, 'Time and place'),
+  el('form.card', {onsubmit: send('settings', F => Object.fromEntries(new FormData(F)), 'Saved')}, el('h2', {}, 'Protect console, time and place'),
+    field('IP address of the Protect console (for AI)', {name: 'nvr', value: s.nvr, inputMode: 'decimal', placeholder: '192.168.1.1'}),
     el('label', {}, el('span', {}, 'Time zone'), tz),
     el('div.two', {}, el('label', {}, el('span', {}, 'Latitude'), lat), el('label', {}, el('span', {}, 'Longitude'), lon)),
     el('p.muted', {}, 'The place is necessary only for sunrise and sunset.'),

@@ -18,19 +18,22 @@ RUN set -eux; cd /tmp; \
     printf %s "$U" > /opt/agora/agora/version.txt; test -f /opt/agora/agora/agora_sdk/libagora_rtc_sdk.so
 
 FROM python:3.13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg iproute2 netcat-openbsd && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements*.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-ai.txt && pip install --no-cache-dir --no-deps -r requirements-bridge.txt
+ADD --chmod=644 --checksum=sha256:427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7 \
+    https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx /opt/models/yolox_tiny.onnx
 COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
 COPY --from=go2rtc /usr/local/bin/go2rtc /usr/local/bin/go2rtc
 COPY --from=agora /opt/agora /opt/agora
 ENV PYTHONPATH=/srv:/opt/agora AGORA_LIBS=/opt/agora/agora/agora_sdk DATA_DIR=/data PYTHONUNBUFFERED=1
-# Fail the build if go2rtc or the SDK cannot load.
+# Fail the build if go2rtc, the AI model or the SDK cannot load.
 RUN go2rtc --version
 RUN LD_LIBRARY_PATH=$AGORA_LIBS python -c "from agora.rtc.agora_service import AgoraService; from agora.rtc.rtc_connection import RTCConnection"
 COPY app app
 COPY public public
+RUN python -c "import app.protect_cam; from app.detect import Model; Model()"
 VOLUME /data
 EXPOSE 8080 8554
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"

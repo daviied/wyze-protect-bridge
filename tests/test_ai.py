@@ -1,0 +1,225 @@
+"""UniFi AI path: the real protect-camera-bridge adopts to a fake Protect console. Port 443 must be free to use."""
+import asyncio, importlib.util, json, os, shutil, socket, ssl, subprocess, time
+
+import aiohttp
+import numpy as np
+import pytest
+from aiohttp import ClientSession, CookieJar, web
+
+from app.detect import Model, Tracker
+from tests.test_e2e import H, MTX, until
+
+NEED = all(importlib.util.find_spec(m) for m in ("unifi", "onnxruntime"))
+MODEL, PHOTO = os.environ.get("AI_MODEL", ""), os.environ.get("AI_PHOTO", "")
+NVR, CAM = "127.0.0.1", "127.0.0.5"
+ZONE = [0, 0, 1000, 0, 1000, 1000, 0, 1000]
+
+
+@pytest.mark.skipif(not (NEED and MODEL and PHOTO), reason="needs AI_MODEL and AI_PHOTO")
+def test_model():
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", PHOTO, "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720",
+                          "-pix_fmt", "yuv420p", "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    found = Model(MODEL)(raw, 1280, 720)
+    assert {f["type"] for f in found} == {"animal", "vehicle"}
+    assert all(0 <= v <= 1000 for f in found for v in f["coord"])
+
+
+def test_tracker():
+    t = Tracker()
+    box = lambda kind, x: {"type": kind, "confidence": .9, "coord": [x, 400, 100, 200]}
+    seen = [t.update([box("vehicle", 100), box("person", 500 + 10 * i)], i / 3) for i in range(20)]
+    assert seen[0] == [] and all([b["type"] for b in s] == ["person"] for s in seen[1:])      # the parked car stays hidden
+    assert len({b["track_id"] for s in seen for b in s}) == 1
+    seen = [t.update([box("vehicle", 100 + 30 * i)], 7 + i / 3) for i in range(8)]
+    assert seen[-1] and seen[-1][0]["type"] == "vehicle"
+
+
+class Console:
+    def __init__(self):
+        self.msgs, self.flv, self.ws, self.uploads = [], b"", None, []
+        self.headers = {}
+
+    async def camera(self, req):
+        self.headers = dict(req.headers)
+        ws = self.ws = web.WebSocketResponse(protocols=["secure_transfer"])
+        await ws.prepare(req)
+        async for m in ws:
+            d = json.loads(m.data)
+            self.msgs.append(d)
+            if d["functionName"] == "ubnt_avclient_hello":
+                assert d["payload"]["adoptionCode"] == "TOKEN1"
+                await self.send("ubnt_avclient_hello", {"controllerVersion": "7.3.70"}, False)
+                await self.send("ubnt_avclient_paramAgreement", {})
+                await self.send("ChangeSmartMotionSettings", {"enable": True, "zones": {"1": {"coord": ZONE}}})
+                await self.send("ChangeSmartDetectSettings", {"zones": {"1": {"coord": ZONE, "objectTypes": ["person"]}}})
+                await self.send("ChangeVideoSettings", {"video": {"video1": {"avSerializer": {
+                    "destinations": [f"tcp://{NVR}:17550"], "parameters": {"streamName": "s1"}}}}})
+        return ws
+
+    async def send(self, fn, payload, answer=True):
+        await self.ws.send_str(json.dumps({"from": "UniFiVideo", "to": "ubnt_avclient", "functionName": fn, "messageId": len(self.msgs) + 1000,
+                                           "inResponseTo": 0, "payload": payload, "responseExpected": answer}))
+
+    async def upload(self, req):
+        self.uploads.append((await req.post())["payload"].file.read())
+        return web.Response()
+
+    async def video(self, r, w):
+        while b := await r.read(65536):
+            self.flv += b[:max(0, 300000 - len(self.flv))]
+        w.close()
+
+    def events(self, name, edge=None):
+        return [m for m in self.msgs if m["functionName"] == name and edge in (None, m["payload"]["edgeType"])]
+
+
+async def adopt(token):
+    """What Protect does: find the camera, then give it a token."""
+    loop = asyncio.get_running_loop()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind((NVR, 0))
+        s.setblocking(False)
+        for _ in range(40):
+            await loop.sock_sendto(s, b"\x01\x00\x00\x00", (CAM, 10001))
+            try:
+                reply = await asyncio.wait_for(loop.sock_recv(s, 2048), 0.5)
+                break
+            except (asyncio.TimeoutError, ConnectionRefusedError):
+                await asyncio.sleep(0.2)
+    async with ClientSession() as c:
+        async with c.post(f"https://{CAM}/api/1.2/manage", json={"mgmt": {"protocol": "wss", "token": token}}, ssl=False) as r:
+            assert r.status == 200
+    return reply
+
+
+def low_ports():
+    try:
+        with socket.socket() as s:
+            s.bind((CAM, 443))
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not (NEED and MTX and shutil.which("nc") and low_ports()), reason="needs protect-camera-bridge, nc and port 443")
+def test_protect(tmp_path, monkeypatch):
+    from app import main
+    from app.config import Config
+    for k, v in (("SHARED", True), ("PORT", 18960), ("RTSP", 18564), ("API", 19967), ("ONVIF", 18970)):
+        monkeypatch.setattr(main, k, v)
+    pem = str(tmp_path / "c.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=x", "-keyout", pem, "-out", pem + "2"], check=True, capture_output=True)
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.load_cert_chain(pem + "2", pem)
+    asyncio.run(asyncio.wait_for(flow(main, Config(str(tmp_path / "config.json")), ctx, tmp_path), 100))
+
+
+async def flow(main, cfg, ctx, tmp):
+    con = Console()
+    fa = web.Application()
+    fa.router.add_get("/camera/1.0/ws", con.camera)
+    fa.router.add_post("/up", con.upload)
+    fr = web.AppRunner(fa)
+    await fr.setup()
+    await web.TCPSite(fr, NVR, 7442, ssl_context=ctx).start()
+    flv = await asyncio.start_server(con.video, NVR, 17550)
+    runner = web.AppRunner(main.make_app(cfg))
+    await runner.setup()
+    await web.TCPSite(runner, NVR, 18960).start()
+    try:
+        async with ClientSession(cookie_jar=CookieJar(unsafe=True)) as s:
+            async def call(m, path, body=None, status=200):
+                async with s.request(m, "http://127.0.0.1:18960/api/" + path, json=body, headers=H) as r:
+                    d = await r.json()
+                    assert r.status == status, (path, d)
+                    return d
+
+            async def cam():
+                return (await call("GET", "state"))["cameras"][0]
+
+            async def unifi(want):
+                return (await cam())["unifi"] == want
+            await call("POST", "setup", {"password": "longenough"})
+            cid = (await call("POST", "cameras", {"virtual": True, "ip": CAM}))["id"]
+            await call("PUT", f"cameras/{cid}", {"protocol": "unifi", "height": 360, "hold": 10, "wake_on_view": False, "auto_motion": 0})
+            assert "Protect console" in (await cam())["net_error"]
+            await call("PUT", "settings", {"timezone": "UTC", "nvr": NVR})
+
+            # adoption
+            await until(lambda: unifi("adopt"), 20, "wait for Adopt")
+            reply = await adopt("TOKEN1")
+            mac = bytes.fromhex((await cam())["vmac"].replace(":", ""))
+            assert mac in reply and b"CV25Z" in reply                          # a camera with pan/tilt
+            await until(lambda: unifi("connected"), 20, "connection")
+            assert con.headers["camera-mac"] == mac.hex().upper()
+            assert oct(os.stat(tmp / "unifi" / cid / "token").st_mode)[-3:] == "600"
+
+            async def video():
+                return len(con.flv) > 3000 or None                         # the black picture is very small
+            await until(video, 20, "recording stream")
+            assert con.flv[:3] == b"FLV"
+
+            # motion, then a person
+            await call("POST", f"cameras/{cid}/test-motion")
+
+            async def got(name, edge):
+                return con.events(name, edge)
+            await until(lambda: got("EventSmartMotion", "start"), 5, "motion")
+            enter = (await until(lambda: got("EventSmartDetect", "enter"), 10, "person"))[0]["payload"]
+            assert enter["objectTypes"] == ["person"] and enter["zonesStatus"]["1"]["status"] == "enter"
+            assert (await cam())["status"]["found"] == "person"
+            leave = (await until(lambda: got("EventSmartDetect", "leave"), 20, "person leaves"))[0]["payload"]
+            snap = leave["smartDetectSnapshots"][0]
+            assert snap["smartDetectSnapshotType"] == "person" and leave["smartDetectSnapshotFullFoVWidth"] == 640
+            moves = [m["payload"]["descriptors"][0]["coord"][0] for m in con.events("EventSmartDetect", "moving")]
+            assert len(moves) > 10 and moves[-1] > moves[0]                    # the box follows the person
+            await con.send("GetRequest", {"what": "smartDetectZoneSnapshot", "filename": snap["smartDetectSnapshot"], "uri": f"https://{NVR}:7442/up"})
+
+            async def uploaded():
+                return con.uploads
+            assert (await until(uploaded, 5, "thumbnail"))[0][:2] == b"\xff\xd8"
+
+            # pan/tilt from Protect
+            vc = runner.app["m"].cams[cid]
+            x = vc.session.x
+            await con.send("ContinuousMove", {"x": 500, "y": 0, "z": 0}, False)
+            await asyncio.sleep(0.8)
+            await con.send("ContinuousMove", {"x": 0, "y": 0, "z": 0}, False)
+            await asyncio.sleep(0.3)
+            assert vc.session.x > x and vc.session.v == (0, 0)
+
+            # adopt again: the old identity is gone
+            await call("POST", f"cameras/{cid}/readopt")
+            await until(lambda: unifi("adopt"), 20, "adopt again")
+            await call("DELETE", f"cameras/{cid}")
+            assert not (tmp / "unifi" / cid).exists()
+    finally:
+        await runner.cleanup()
+        flv.close()
+        await fr.cleanup()
+
+
+@pytest.mark.skipif(not (NEED and MODEL and PHOTO), reason="needs AI_MODEL and AI_PHOTO")
+def test_worker(monkeypatch):
+    """The path that real cameras use: picture -> model -> tracker -> message."""
+    from types import SimpleNamespace as N
+    from app import detect
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", PHOTO, "-vf", "scale=640:360:force_original_aspect_ratio=decrease,pad=960:360",
+                          "-pix_fmt", "yuv420p", "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    sent = []
+    monkeypatch.setattr(detect, "MODEL", MODEL)
+    monkeypatch.setattr(detect, "post", lambda port, path, body: sent.append((path, body)))
+    monkeypatch.setattr(detect.Model.__init__, "__defaults__", (MODEL,))
+    a = np.frombuffer(raw, np.uint8)
+    n = 960 * 360
+    out = N(slot=None, t=0, live=True, w=960, h=360, source=None)
+    cam = N(out=out, c={"ai_confidence": 40}, flag=False, found=(0, ""))
+    w = N(model=None, error="")
+    st = [Tracker(), 0, 0, False]
+    for i in range(5):                                        # the whole picture moves to the right
+        planes = [np.roll(p, s, 1) for p, s in ((a[:n].reshape(360, 960), 80 * i), (a[n:n * 5 // 4].reshape(180, 480), 40 * i),
+                                                (a[n * 5 // 4:].reshape(180, 480), 40 * i))]
+        out.slot, out.t = b"".join(p.tobytes() for p in planes), 1000 + i
+        detect.Worker._one(w, cam, 1, st)
+    assert [p for p, _ in sent] == ["/detections"] * 5 and sent[0][1]["boxes"] == []
+    assert sent[-1][1]["frameWallMs"] == 1004000 and {b["type"] for b in sent[-1][1]["boxes"]} >= {"animal"}
