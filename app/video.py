@@ -14,6 +14,11 @@ log = logging.getLogger("video")
 RECEIVER = os.environ.get("RECEIVER_CMD", "").split() or [sys.executable, "-m", "app.receiver"]
 STALE = 6            # seconds without a new frame before the picture goes black
 CODEC = {2: "h264", 3: "hevc"}
+# The decoder shows a picture only when the next one starts. This mark (access unit delimiter) after each picture ends it immediately.
+END = {2: b"\0\0\0\1\x09\xf0", 3: b"\0\0\0\1\x46\x01\x50"}
+# Slice threads and one output thread: with the normal threads, ffmpeg keeps one picture in each step.
+FAST = ("-threads", "2", "-thread_type", "slice", "-flags", "low_delay")
+RAW = ("-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "-")
 
 
 def spawn(cmd, **kw):
@@ -132,7 +137,7 @@ class Session:
                 if c != codec:
                     codec = c
                     self._decoder(CODEC[c])
-                self.dec.stdin.write(data)
+                self.dec.stdin.write(data + END[c])
         except (OSError, ValueError, KeyError):
             pass
         self.dead = True
@@ -144,9 +149,8 @@ class Session:
         with self.lock:
             if self.dead:
                 raise OSError("closed")
-            self.dec = spawn(["ffmpeg", "-v", "error", "-threads", "2", "-probesize", "500000", "-analyzeduration", "300000",
-                              "-fflags", "nobuffer", "-f", fmt, "-i", "-", "-an", "-vf", vf, "-fps_mode", "passthrough",
-                              "-f", "rawvideo", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.dec = spawn(["ffmpeg", "-v", "error", *FAST, "-probesize", "32", "-analyzeduration", "0",      # do not lose the first pictures
+                              "-f", fmt, "-i", "-", "-an", "-vf", vf, *RAW], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         kill(old)
         threading.Thread(target=self._frames, args=(self.dec,), daemon=True).start()
 

@@ -13,7 +13,7 @@ from .osd import from_protect
 
 KNOWN = {"ubnt_avclient_time", "ubnt_avclient_hello", "ubnt_avclient_paramAgreement", "ResetIspSettings", "ChangeVideoSettings", "ChangeDeviceSettings",
          "NetworkStatus", "AnalyticsTest", "ChangeIspSettings", "GetRequest", "UpdateUsernamePassword", "ChangeSmartDetectSettings",
-         "ChangeSmartMotionSettings", "UpdateFirmwareRequest", "Reboot", "ContinuousMove", "GetCurrentPosition"}
+         "ChangeSmartMotionSettings", "UpdateFirmwareRequest", "Reboot", "ContinuousMove", "Center", "Zoom", "GetCurrentPosition"}
 
 
 def outline(v, name=""):
@@ -36,6 +36,7 @@ class BridgeCam(RTSPCam):
         parser.add_argument("--control-url", required=True)
         parser.add_argument("--set-url", required=True)
         parser.add_argument("--restart-url", required=True)
+        parser.add_argument("--zoom-ratio", type=int, default=0)
         parser.add_argument("--spotlight", action="store_true")
         parser.add_argument("--light-url", default="")
         parser.add_argument("--talk-port", type=int, default=0)
@@ -44,6 +45,8 @@ class BridgeCam(RTSPCam):
         """The bridge always reports 4K. Report the size of the video that this camera sends."""
         flags = await super().get_feature_flags()
         flags.update(maxScaleDownLevel=0, downScaleResolutions=[[self.args.hi_width, self.args.hi_height]])
+        if self.args.zoom_ratio:                                    # the range of the zoom slider and the mouse wheel
+            flags["zoom"] = {"steps": {"min": 0, "max": 100, "step": 1}, "ratio": self.args.zoom_ratio}
         return flags
 
     async def _on_ai_boxes(self, boxes, **kw):
@@ -87,6 +90,13 @@ class BridgeCam(RTSPCam):
         m = json.loads(msg)
         if m["functionName"] not in KNOWN:
             self.logger.info("New from Protect: %s %s", m["functionName"], json.dumps(outline(m.get("payload")))[:1500])
+        p = m.get("payload") or {}
+        if m["functionName"] == "Center" and None not in (p.get("x"), p.get("y")):          # a click on the picture
+            await self._tell(self.args.control_url, {"center": [p["x"], p["y"]]})
+        if m["functionName"] == "Zoom" and p.get("position") is not None:                   # the mouse wheel or the slider
+            await self._tell(self.args.control_url, {"zoom": p["position"]})
+        if m["functionName"] == "ChangeSmartDetectSettings" and isinstance(t := p.get("enablePTZAutoTracking"), dict):
+            await self._tell(self.args.set_url.format("track"), {"on": "person" in (t.get("objectTypes") or []), "zoom": bool(t.get("allowZoom", True))})
         return await super().process(msg)
 
     def _answer(self, msg, base):

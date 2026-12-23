@@ -210,6 +210,45 @@ async def flow(main, cfg, ctx, tmp):
                 return vc.out.zoom.scale == 1
             await until(whole, 5, "home")
 
+            # mouse control: a click turns the motor for a short time, the wheel zooms
+            assert hello["zoom"] == {"steps": {"min": 0, "max": 100, "step": 1}, "ratio": 4}
+            x = vc.session.x
+            await con.send("Center", {"x": 100, "y": 500}, False)
+
+            async def turned():
+                return vc.session.x < x and vc.session.v == (0, 0) and vc.pulse.done()
+            await until(turned, 5, "click")
+            await con.send("Zoom", {"action": "direct", "position": 50, "speed": 1000, "scale": "normalized"}, False)
+
+            async def wheel():
+                return vc.out.zoom.scale == 2.5
+            await until(wheel, 5, "wheel")
+
+            # tracking from Protect. A second connection with the same values does not replace a change made in the app.
+            follow = {"zones": {}, "enablePTZAutoTracking": {"objectTypes": ["person"], "allowZoom": True, "presetName": "Home"}}
+            await con.send("ChangeSmartDetectSettings", follow)
+
+            async def tracks():
+                return vc.c["track"] == {"on": True, "zoom": True}
+            await until(tracks, 5, "tracking on")
+            vc.manual = 0
+            vc.motion("wyze")
+
+            async def following():
+                return vc.out.zoom.follow and vc.who and vc.out.zoom.scale > 1.05
+            await until(following, 20, "tracking")
+            await call("PUT", f"cameras/{cid}", {"track": {"on": False}})
+            await con.send("ChangeSmartDetectSettings", follow)
+            await asyncio.sleep(0.5)
+            assert vc.c["track"]["on"] is False
+            vc.go_home()
+            vc.walk_at = 0                                    # the person leaves
+
+            async def quiet():
+                last = [m["payload"]["edgeType"] for m in con.msgs if m["functionName"] == "EventSmartMotion"][-1:]
+                return not vc.flag and last != ["start"]
+            await until(quiet, 15, "end of the motion")
+
             # picture settings from Protect. The same values again do not replace a change made in the app.
             async def image(**want):
                 async def ok():
@@ -272,7 +311,7 @@ async def flow(main, cfg, ctx, tmp):
 
             # the AI of Wyze: no position, so it counts for the zone, with no model here
             async def left():
-                return len(con.events("EventSmartDetect", "leave")) >= 2 or None
+                return [m for m in con.msgs[n:] if m["functionName"] == "EventSmartDetect" and m["payload"]["edgeType"] == "leave"]
             await until(left, 20, "person leaves the zone")
             await call("PUT", f"cameras/{cid}", {"ai_source": "wyze", "mode": "always"})
             n = len(con.msgs)
@@ -395,7 +434,7 @@ def test_worker(monkeypatch):
     a = np.frombuffer(raw, np.uint8)
     n = 960 * 360
     out = N(zoom=N(box=lambda b: [1, 2, 3, 4]), full=None, t=0, live=True, w=960, h=360, source=None)
-    cam = N(out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny", "ai_source": "always"}, active_zones=lambda: [], found=(0, ""))
+    cam = N(follow=lambda b: None, out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny", "ai_source": "always"}, active_zones=lambda: [], found=(0, ""))
     w = N(models={}, error="")
     st = [Tracker(), 0, 0, [], time.time() + 99]
     for i in range(5):                                        # the whole picture moves to the right

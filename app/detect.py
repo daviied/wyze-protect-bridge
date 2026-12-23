@@ -206,6 +206,7 @@ class Worker:
         boxes = st[0].update(boxes, now)
         if boxes:
             cam.found = (now, boxes[0]["type"])
+        cam.follow(boxes)
         # The zones need the place in the full picture. Protect draws the box on the zoomed picture.
         post(port, "/detections", {"frameWallMs": int(t * 1000), "boxes": [{**b, "shown": out.zoom.box(b["coord"])} for b in boxes]})
 

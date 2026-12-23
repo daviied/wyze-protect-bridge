@@ -238,8 +238,62 @@ def test_zoom():
     z.move(0, 0, -1)
     z._step(z.last + 5)
     assert z.scale == 1
+    z = Zoom(w, h)
+    z.aim(2, *z.point(.1, .9), True)                                                # smooth, then stop at the edge
+    z._step(z.last + .1)
+    assert 1 < z.scale < 1.3
+    z._step(z.last + 6)
+    assert np.allclose(z.at, (2, .25, .75), atol=.01) and np.allclose(z.point(.5, .5), (.25, .75), atol=.01)
+    z._step(z.last + 4)                                                             # the person is gone
+    for _ in range(9):
+        z._step(z.last + .5)
+    assert z.at == (1, .5, .5) and z.goal is None
     with pytest.raises(ValueError):
         clean_camera(CAMERA, {"zoom": "x"})
+
+
+def test_track(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as N
+    from app import camera
+    from app.zoom import Zoom
+
+    async def run():
+        sent, cam = [], object.__new__(camera.Camera)
+        cam.loop, cam.turning, cam.pulse, cam.view_until, cam.spots = asyncio.get_running_loop(), None, None, 0, []
+        cam.manual = cam.followed = cam.pulse_end = 0
+        cam.who, cam.out = None, N(zoom=Zoom(640, 360), live=True)
+        cam.c = clean_camera({**CAMERA, "kind": "virtual"}, {"track": {"on": True}, "pan_time": 1})
+        cam.ptz = lambda action, params, wake=True: sent.append((params.get("direction") or "stop", wake))
+        man = lambda x, i=1, kind="person": {"type": kind, "coord": [x, 400, 60, 200], "track_id": i}
+        cam.follow([man(100, 5, "vehicle")])
+        assert cam.out.zoom.goal is None and not cam.followed
+        cam.follow([man(500)])
+        assert cam.pulse is None and cam.out.zoom.follow and cam.out.zoom.goal[0] == 2.75      # in the middle: only the picture moves
+        cam.follow([man(500), {**man(0, 2), "coord": [0, 100, 300, 900]}])
+        assert cam.who == 1                                                            # stay with the same person
+        cam.follow([man(920)])
+        await asyncio.sleep(.6)
+        assert sent == [("right", False), ("stop", False)]                             # does not keep the camera awake
+        cam.follow([man(920)])
+        assert len(sent) == 2                                                          # wait until the video shows the result
+        cam.pulse_end = 0
+        cam.follow([man(920)])
+        await asyncio.sleep(.05)
+        cam.move("left", -1, 0, 0)                                                     # the user takes control
+        await asyncio.sleep(.6)
+        assert sent[2:] == [("right", False), ("stop", False), ("left", True)]
+        cam.follow([man(100)])
+        assert cam.who is None
+        sent.clear()
+        cam.out.zoom.home()
+        cam.center(.9, .5)
+        await asyncio.sleep(.5)
+        assert sent == [("right", True), ("stop", True)]
+        cam.zoom_to(50)
+        assert cam.out.zoom.goal == (2.5, .5, .5)
+    asyncio.run(run())
+
 
 
 def test_motion_zones():
@@ -382,7 +436,7 @@ def test_ai_source():
     try:
         w = detect.Worker.__new__(detect.Worker)
         w.models, w.error = {"tiny": lambda *a: runs.append(1) or []}, ""
-        cam = N(flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(zoom=N(box=lambda b: b), full=b"x", t=time.time(), live=True, w=2, h=2, source=None),
+        cam = N(follow=lambda b: None, flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(zoom=N(box=lambda b: b), full=b"x", t=time.time(), live=True, w=2, h=2, source=None),
                 c={"ai_types": ["person", "vehicle"], "ai_source": "motion", "ai_rate": 5, "ai_model": "tiny", "ai_confidence": 50})
 
         def one():
@@ -443,8 +497,9 @@ def test_zoom_no_motor(tmp_path):
     async def run():
         moves = []
         cam = object.__new__(Camera)
+        cam.pulse, cam.who, cam.manual, cam.followed = None, None, 0, 0
         cam.turning, cam.spots, cam.view_until, cam.talk = None, [], 0, None
-        cam.out = N(zoom=N(move=lambda *a: moves.append(a), home=lambda: moves.append("home")))
+        cam.out = N(zoom=N(scale=1, point=lambda x, y: (x, y), aim=lambda *a: moves.append(a), move=lambda *a: moves.append(a), home=lambda: moves.append("home")))
         cam.c = {**CAMERA, "id": "x", "kind": "blink", "model": "owl", "vmac": "02:00:00:00:00:01", "name": "n"}
         args = lambda: UnifiCam(cam, "1.1.1.1", "2.2.2.2", str(tmp_path / "u"), "rtsp://x", "http://x").command()
         assert not cam.controls and "--ptz" not in args() and "UVC G6 Instant" in args()
@@ -455,7 +510,9 @@ def test_zoom_no_motor(tmp_path):
         cam.move("left", -1, 0, 0)
         cam.move(None, 0, 0, 1)
         cam.go_home()
-        assert moves == [(-1, 0, 0), (0, 0, 1), "home"]
+        cam.center(.2, .7)                                                             # a click zooms in at that point
+        assert moves == [(-1, 0, 0), (0, 0, 1), "home", (2, .2, .7)]
+        assert "--zoom-ratio" in args()
         cam.c = clean_camera({**cam.c, "kind": "virtual"}, {"zoom": "off"})
         assert cam.has_ptz and not cam.digital and cam.controls
     asyncio.run(run())

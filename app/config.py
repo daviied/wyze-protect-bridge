@@ -24,10 +24,11 @@ DEFAULTS = {
     "onvif": {"user": "protect", "password": ""},
     "cameras": [],
 }
+TRACK = {"on": False, "zoom": True}                   # follow a person
 CAMERA = {
     "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "osd": OSD, "osd_protect": {}, "mic": MIC, "mic_protect": {}, "privacy": [],
-    "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
+    "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "pan_time": 3, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
@@ -65,6 +66,10 @@ def _int(v, lo, hi, name):
     return v
 
 
+def clean_track(new, old=None):
+    return {k: bool(new[k]) if k in new else v for k, v in {**TRACK, **(old or {})}.items()}
+
+
 def clean_camera(old, new):
     """Return `old` updated with the user-editable, validated fields of `new`."""
     import ipaddress
@@ -93,7 +98,7 @@ def clean_camera(old, new):
             c[k] = _hhmm(new[k])
     for k, lo, hi in (("hold", 10, 600), ("max_clip", 30, 3600), ("view_time", 30, 3600),
                       ("sensitivity", 0, 100), ("fps", 5, 30), ("bitrate", 200, 12000),
-                      ("auto_motion", 0, 1440), ("ai_confidence", 20, 95), ("ai_rate", 1, 5), ("zoom_back", 0, 3600)):
+                      ("auto_motion", 0, 1440), ("ai_confidence", 20, 95), ("ai_rate", 1, 5), ("zoom_back", 0, 3600), ("pan_time", 1, 30)):
         if k in new:
             c[k] = _int(new[k], lo, hi, k)
     if "image" in new:
@@ -102,6 +107,8 @@ def clean_camera(old, new):
         c["osd"] = clean_osd(new["osd"], c["osd"])
     if "mic" in new:
         c["mic"] = clean_mic(new["mic"], c["mic"])
+    if "track" in new:
+        c["track"] = clean_track(new["track"], c["track"])
     if "privacy" in new:
         c["privacy"] = clean_privacy(new["privacy"])
     if "ai_types" in new:

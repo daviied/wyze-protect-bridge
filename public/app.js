@@ -123,7 +123,9 @@ function cam() {
   if (!c) return go('cams');
   edit = edit || structuredClone(c);
   const e = edit, set = (k, num) => ev => { const t = ev.target; e[k] = t.type === 'checkbox' ? t.checked : num ? Number(t.value) : t.value; };
-  const img = shot(c), b = el('div.row', {}, badges(c)), i = el('div', {}, info(c));
+  const img = shot(c); if (c.status?.ptz || c.status?.zoom) { img.title = 'Click a point to center it'; img.style.cursor = 'crosshair';
+    img.onclick = ev => { const r = img.getBoundingClientRect(); api(`cameras/${c.id}/ptz`, 'POST', {center: [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height]}).catch(er => toast(er.message)); }; }
+  const b = el('div.row', {}, badges(c)), i = el('div', {}, info(c));
   const P = (d, sym, name) => {
     const x = el('button', {type: 'button', 'aria-label': name}, sym); let down = false;
     const send = dir => api(`cameras/${c.id}/ptz`, 'POST', {direction: dir}).catch(er => toast(er.message));
@@ -241,6 +243,11 @@ function cam() {
       field('Back to the full picture after (s, 0 = never)', {type: 'number', min: 0, max: 3600, value: e.zoom_back, oninput: set('zoom_back', 1)}),
       el('p.muted', {}, 'Zoom changes the live view and the recordings. Protect does not record the parts that you do not see. Motion and AI still use the full picture.' +
         (e.protocol === 'unifi' ? ' Protect shows the zoom control only for a PTZ model. If you turn zoom on for a camera with no pan/tilt, save, remove the camera from Protect, push “Adopt again”, then adopt it.' : ' In this connection mode, zoom works only with the buttons in this app.')),
+      e.protocol !== 'unifi' ? '' : el('h3', {}, 'Follow a person'),
+      e.protocol !== 'unifi' ? '' : check('Follow a person', e.track.on, ev => e.track.on = ev.target.checked),
+      e.protocol !== 'unifi' ? '' : check('Also zoom in', e.track.zoom, ev => e.track.zoom = ev.target.checked),
+      e.protocol !== 'unifi' ? '' : el('p.muted', {}, 'This server must find people (see “Who finds them”). A camera with no pan/tilt also needs the digital zoom. You can also use the tracking button in Protect. The last change is used. If you move the camera, tracking stops for 30 s.' + (c.status?.ptz ? ' With a motor, first save a home position in the Wyze app.' : '')),
+      c.status?.ptz ? field('Motor: seconds to turn by one picture width', {type: 'number', min: 1, max: 30, value: e.pan_time, oninput: set('pan_time', 1)}, 'If a click moves the camera too far, use a lower number.') : '',
       el('h3', {}, 'Text on the video'), el('div.two', {}, [['name', 'Name'], ['date', 'Date and time'], ['logo', 'Logo'], ['stats', 'Stats']].map(([k, t]) => check(t, e.osd[k], ev => e.osd[k] = ev.target.checked))),
       pick('Position', e.osd.place, PLACES, ev => e.osd.place = ev.target.value),
       field('Size', {type: 'range', min: 0, max: 100, value: e.osd.size, oninput: ev => e.osd.size = Number(ev.target.value)}),

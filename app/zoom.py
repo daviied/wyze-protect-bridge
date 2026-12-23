@@ -1,11 +1,12 @@
 """Digital zoom. The app cuts out a part of the picture and enlarges it, so this works for each camera."""
-import time
+import math, time
 
 import numpy as np
 
 MOST = 4                                                      # times
 FULL = 2.0                                                    # seconds from no zoom to the most zoom
 HOLD = 10                                                     # seconds: stop if the "stop" message is lost
+LOST = 8                                                      # seconds: after this, stop to follow and show the full picture
 WHOLE = [0, 0, 1000, 1000]
 
 
@@ -16,6 +17,7 @@ class Zoom:
 
     def home(self):
         self.at, self.speed, self.until = (1.0, 0.5, 0.5), (0, 0, 0), 0       # at: zoom, center x, center y
+        self.goal, self.follow = None, False                 # move smoothly to this place
         self.last = self.used = time.time()
 
     def move(self, x, y, z):
@@ -24,6 +26,21 @@ class Zoom:
         v = tuple(0 if abs(a) < 0.02 else max(-1, min(1, a)) for a in (x, y, z))
         self.used = time.time()
         self.speed, self.until = v, self.used + HOLD
+        if any(v):
+            self.goal = None
+
+    def aim(self, z, cx, cy, follow=False):
+        """Move smoothly, so that this point is in the center."""
+        self._step(time.time())
+        z = max(1, min(MOST, z))
+        half = 0.5 / z
+        self.goal, self.follow, self.speed = (z, max(half, min(1 - half, cx)), max(half, min(1 - half, cy))), follow, (0, 0, 0)
+        self.used = time.time()
+
+    def point(self, x, y):
+        """Zoomed picture to full picture. All from 0 to 1."""
+        z, cx, cy = self.at
+        return cx + (x - .5) / z, cy + (y - .5) / z
 
     def _step(self, now):
         start, self.last = self.last, now
@@ -36,9 +53,16 @@ class Zoom:
             self.used = min(now, self.until)
             if now >= self.until:
                 self.speed = (0, 0, 0)
+        elif self.goal:
+            if self.follow and now - self.used > LOST:
+                self.goal, self.follow = (1, .5, .5), False
+            k = 1 - math.exp(-max(0, now - start) / (0.7 if self.follow else 0.25))
+            z, cx, cy = (a + (b - a) * k for a, b in zip(self.at, self.goal))
+            if not self.follow and max(abs(a - b) for a, b in zip((z, cx, cy), self.goal)) < 0.005:
+                (z, cx, cy), self.goal = self.goal, None
         elif self.back and now - self.used > self.back:
             z = 1
-        if z < 1.02 and self.speed[2] <= 0:
+        if z < 1.02 and self.speed[2] <= 0 and not self.goal:
             z = 1.0
         half = 0.5 / z
         self.at = z, max(half, min(1 - half, cx)), max(half, min(1 - half, cy))

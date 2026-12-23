@@ -170,6 +170,18 @@ The server cuts out a part of the picture and enlarges it, 4 times at most. This
 - Digital zoom adds no detail. Use the highest camera quality and Protect resolution for the best result.
 - A third-party (ONVIF) camera has only the buttons in the app.
 
+## Mouse control and person tracking
+
+- **Mouse control:** push the mouse button in the live view of Protect. Click a point to center it, and use the wheel to zoom. This also works on the
+  picture in this app (click only). On a camera with no motor, a click zooms in 2 times at that point. The buttons show only for PTZ models.
+- **Follow a person:** turn it on with the tracking button in Protect, or in the camera settings. The zoomed picture follows the person. A motor turns
+  only when the person is near the edge of the full picture. After 8 seconds with no person, the full picture comes back. After 30 seconds, a camera
+  with a motor goes to its first saved position.
+- Tracking needs **This server** in *Who finds them* and the type *People*. It works only while the camera is live, and it also changes the recordings.
+- The motor of a cloud camera reacts late, so a fast person can leave the picture. The motor gives no position: set **seconds to turn by one picture
+  width** if a click moves it too far or not far enough.
+- If you move the camera, tracking stops for 30 seconds.
+
 ## Picture settings
 
 Mirror, flip, brightness, contrast, color, hue, sharpness and noise are in the camera settings under **Picture**. The app changes the

@@ -6,7 +6,7 @@ import asyncio, json, logging, os, queue, re, socket, subprocess, tempfile, thre
 
 import numpy as np
 
-from .video import kill, read_exact, spawn
+from .video import FAST, RAW, kill, read_exact, spawn
 
 log = logging.getLogger("sources")
 STEPS = {"left": "1 0", "right": "2 0", "up": "0 1", "down": "0 2"}
@@ -48,8 +48,7 @@ class Decoded:
               f"pad={self.w}:{self.h}:-1:-1,format=yuv420p")
         if self.hide_logo:                      # the Blink logo, top left. Fill it with the colors around it
             vf += f",delogo=x=2:y=2:w={self.w * 105 // 1000}:h={self.h * 9 // 100}"
-        return self._spawn("dec", ["ffmpeg", "-v", "error", "-threads", "2", "-thread_type", "slice", "-flags", "low_delay", *args, "-an", "-vf", vf, "-fps_mode", "passthrough",
-                                   "-f", "rawvideo", "-"], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return self._spawn("dec", ["ffmpeg", "-v", "error", *FAST, *args, "-an", "-vf", vf, *RAW], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def _frames(self, dec):
         size = self.w * self.h * 3 // 2

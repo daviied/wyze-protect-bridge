@@ -10,7 +10,7 @@ from .blink import Blink, BlinkError
 from .camera import TOLD, Camera
 from .detect import Worker
 from .faces import Faces
-from .config import Config, check_password, clean_camera, hash_password, virtual_mac
+from .config import Config, check_password, clean_camera, clean_track, TRACK, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
 from .onvif import Device, Discovery, direction
@@ -110,7 +110,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", cam.can_talk, cam.has_light, c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, c["unifi_model"])
+            return ("unifi", cam.can_talk, cam.has_light, c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):
@@ -701,12 +701,19 @@ async def child_ptz(req):
     if "spot" in d:
         cam.go_home() if d.get("home") else cam.go_to(int(d["spot"]))
         return web.json_response({"ok": True})
+    if "center" in d:
+        x, y = (max(0, min(1000, float(v))) / 1000 for v in d["center"])
+        cam.center(x, y)
+        return web.json_response({"ok": True})
+    if "zoom" in d:
+        cam.zoom_to(float(d["zoom"]))
+        return web.json_response({"ok": True})
     x, y, z = (float(d[k]) / 1000 for k in "xyz")             # Protect: -1000 to 1000
     cam.move(direction(x, y), x, y, z)
     return web.json_response({"ok": True})
 
 
-FROM_PROTECT = {"image": (NEUTRAL, clean_image), "osd": (OSD, clean_osd), "mic": (MIC, clean_mic)}
+FROM_PROTECT = {"image": (NEUTRAL, clean_image), "osd": (OSD, clean_osd), "mic": (MIC, clean_mic), "track": (TRACK, clean_track)}
 
 
 @routes.post("/internal/{key}/set/{what}/{id}")
@@ -744,10 +751,14 @@ MOVES = {"stop": (0, 0, 0), "full": (), "left": (-.7, 0, 0), "right": (.7, 0, 0)
 @routes.post("/api/cameras/{id}/ptz")
 async def ptz(req):
     d, cam = await req.json(), running(req)
+    if "center" in d:
+        cam.center(*(max(0, min(1, float(v))) for v in d["center"]))
+        return web.json_response({"ok": True})
     to = d["direction"]
     if to not in MOVES:
         raise ValueError("Bad direction")
     if to == "full":
+        cam.by_user()
         cam.out.zoom.home()
     else:
         cam.turning = ""                                      # send it also if it is the same as the last one

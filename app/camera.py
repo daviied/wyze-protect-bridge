@@ -8,10 +8,14 @@ from .schedule import mode_live
 from .sources import BlinkSession, Go2rtcSession, VirtualSession
 from .video import Output, Session
 from .wyze import WyzeError
+from .zoom import MOST, WHOLE
 
 log = logging.getLogger("camera")
 ROTATE = 50 * 60          # the Agora token is good for 60 minutes: change over before that
 BLINK_FIRST = 120          # Blink can need up to 2 minutes to start
+TRACK_PAUSE = 30         # seconds without tracking after the user moved the camera
+TRACK_WAIT = 3           # seconds between two motor moves: the video through the cloud is late
+TRACK_HOME = 30          # seconds without a person, then go to the first saved position
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
 TOLD = 30                 # seconds that a result of the Wyze AI is used
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
@@ -81,6 +85,9 @@ class Camera:
         self.ptz_cmd = self.turning = None
         self.starting = None
         self.battery, self.spots = None, []         # battery level, saved positions
+        self.pulse = None                           # a motor move of a limited time
+        self.manual = self.followed = self.pulse_end = 0      # times: last command from the user, last person, last motor move
+        self.who = None                             # the person to follow
         self.light_off = None                       # the task that turns the light off
         self.zones, self.zone_until = None, {}  # motion zones from Protect, and until when each one has motion
         self.loop = asyncio.get_running_loop()
@@ -143,11 +150,12 @@ class Camera:
                 log.info("%s: live view opened (%s)", self.c["name"], fn)
             self.wake()
 
-    def ptz(self, action, params):
+    def ptz(self, action, params, wake=True):
         """Send a pan/tilt command. If the camera sleeps, wake it and send the last command later."""
         if not self.has_ptz:
             return
-        self.wake()
+        if wake:
+            self.wake()
         if params.get("direction"):
             params = {**params, "direction": self.out.look.direction(params["direction"])}
         msg = {"cmd": "run_action", "action": f"camera-position::{action}", "params": params}
@@ -159,7 +167,7 @@ class Camera:
                 self.turn = self.loop.create_task(self._hold(msg))
             else:
                 self._send_ptz(msg)
-        elif action != "stop-move-position":
+        elif wake and action != "stop-move-position":
             self.ptz_cmd = msg
 
     async def _hold(self, msg):
@@ -207,6 +215,7 @@ class Camera:
 
     def move(self, to, x, y, z):
         """Pan and tilt with the motor, if there is one. If not, move in the zoomed picture."""
+        self.by_user()
         if self.has_ptz and to != self.turning:               # Protect repeats the command while the user holds the control
             self.turning = to
             self.ptz(*(("move-position", {"direction": to, "step": 1000}) if to else ("stop-move-position", {})))
@@ -215,7 +224,62 @@ class Camera:
                 self.wake()
             self.out.zoom.move(*((0, 0) if self.has_ptz else (x, y)), z)
 
+    def by_user(self):
+        """The user has control: stop to follow a person for some time."""
+        self.manual, self.followed, self.who = time.time(), 0, None
+        if self.pulse and not self.pulse.done():
+            self.pulse.cancel()
+            self.ptz("stop-move-position", {}, False)         # now, not later: a late stop would end the next move
+        self.pulse = None
+
+    def center(self, x, y):
+        """The user clicked on this point of the picture (0 to 1): move it to the center."""
+        self.by_user()
+        zoom = self.out.zoom
+        if self.digital and (zoom.scale > 1.05 or not self.has_ptz):      # the full picture cannot move, so zoom in
+            self.wake()
+            zoom.aim(zoom.scale if zoom.scale > 1.05 else 2, *zoom.point(x, y))
+        elif self.has_ptz:
+            self.pulse = self.loop.create_task(self._pulse(x - .5, y - .5))
+
+    def zoom_to(self, percent):
+        self.by_user()
+        if self.digital:
+            self.wake()
+            self.out.zoom.aim(1 + (MOST - 1) * max(0, min(100, percent)) / 100, *self.out.zoom.at[1:])
+
+    async def _pulse(self, dx, dy, wake=True):
+        """The motor has no positions. Move for a time that agrees with the distance, one direction after the other."""
+        try:
+            for d, names, part in ((dx, ("left", "right"), 1), (dy, ("up", "down"), 9 / 16)):
+                if abs(d) < 0.05:
+                    continue
+                self.ptz("move-position", {"direction": names[d > 0], "step": 1000}, wake)
+                await asyncio.sleep(abs(d) * part * self.c["pan_time"])
+                self.ptz("stop-move-position", {}, wake)
+        finally:
+            self.turning, self.pulse_end = "", time.time()
+
+    def follow(self, boxes):
+        """Keep a person in the picture. boxes: AI results, in the full picture."""
+        now, people = time.time(), [b for b in boxes if b["type"] == "person" and b["coord"] != WHOLE]
+        if not (self.c["track"]["on"] and people and self.out.live) or now - self.manual < TRACK_PAUSE:
+            return
+        b = next((b for b in people if b["track_id"] == self.who), None) or max(people, key=lambda b: b["coord"][2] * b["coord"][3])
+        self.who, self.followed = b["track_id"], now
+        x, y, w, h = (v / 1000 for v in b["coord"])
+        cx, cy = x + w / 2, y + h / 2
+        if self.digital:
+            zoom = self.out.zoom
+            z = min(MOST, max(1, 0.55 / max(h, w))) if self.c["track"]["zoom"] else zoom.goal[0] if zoom.goal else zoom.scale
+            zoom.aim(z, cx, cy, True)
+        # The motor only moves if the person is near the edge. Then wait until the video shows the result.
+        dx, dy = (d if abs(d) > 0.28 else 0 for d in (cx - .5, cy - .5))
+        if self.has_ptz and (dx or dy) and (not self.pulse or self.pulse.done()) and now - self.pulse_end > TRACK_WAIT:
+            self.pulse = self.loop.create_task(self._pulse(dx * .8, dy * .8, False))
+
     def go_home(self):
+        self.by_user()
         self.out.zoom.home()
         if self.spots:
             self.go_to(0)
@@ -289,6 +353,10 @@ class Camera:
             self.live_seconds += now - self.tick_at
         self.tick_at = now
         self.reason = self.want(now)
+        if self.followed and now - self.followed > TRACK_HOME:
+            self.followed, self.who = 0, None
+            if self.spots and self.path == "lake" and self.out.live:
+                self.go_to(0, False)
         if self.reason == "sleep":
             self.fails = self.retry_at = 0
             self.ptz_cmd = None
@@ -398,10 +466,10 @@ class Camera:
                         log.warning("%s: the light did not turn off: %s", self.c["name"], e)
                         await asyncio.sleep(wait)
 
-    def go_to(self, n):
+    def go_to(self, n, wake=True):
         if not (self.path == "lake" and 0 <= n < len(self.spots)):
             raise ValueError("This position is not known")
-        self.ptz("set-position", {k: self.spots[n][k] for k in ("horizontal", "vertical")})
+        self.ptz("set-position", {k: self.spots[n][k] for k in ("horizontal", "vertical")}, wake)
 
     def speak(self, part):
         """Sound for the speaker: 16 kHz, base64. Empty = the end."""
@@ -441,6 +509,8 @@ class Camera:
                 self.session.send({"resolution": c["source"]})
 
     async def close(self):
+        if self.pulse:
+            self.pulse.cancel()
         if self.light_off:
             task = self.light_off
             task.cancel()

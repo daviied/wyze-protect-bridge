@@ -3,6 +3,7 @@ import asyncio, json, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
 from .talk import Talk
+from .zoom import MOST
 from .unifi_models import BUILD, choose, details, remember
 
 log = logging.getLogger("unifi")
@@ -62,7 +63,7 @@ class UnifiCam:
                 "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--set-url", f"{self.internal}/set/{{}}/{c['id']}", "--restart-url", f"{self.internal}/restart/{c['id']}",
                 "--http-bind-address", "127.0.0.1", "--ai-sink-port", str(self.sink), "--ffmpeg-args=" + COPY,
                 "--hi-width", str(HEIGHTS[c["height"]]), "--hi-height", str(c["height"]), "--hi-fps", str(c["fps"]),
-                "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else []),
+                "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else []), *(["--zoom-ratio", str(MOST)] if self.cam.digital else []),
                 *(["--spotlight", "--light-url", f"{self.internal}/light/{c['id']}"] if self.cam.has_light else []),
                 *(["--speaker", "--talk-port", str(self.talk_port)] if self.talk_port else [])]
 
