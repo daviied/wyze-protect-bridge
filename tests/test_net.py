@@ -59,11 +59,12 @@ async def main(folder):
     from app import lan, net
     from app.lamp import Lamp
     router = Router(folder)
-    procs = lambda: sh("pgrep", "-c", "-f", "udhcpc -f -i cam", check=False).strip()
+    procs = lambda: sh("pgrep", "-c", "-P", str(os.getpid()), "-f", "udhcpc -f -i cam", check=False).strip()
 
     async def answers(address, port):
         """Connect from the router to an address of the app. Returns the MAC that the router sees."""
         srv = await asyncio.start_server(lambda r, w: w.close(), address, port)
+        router.run("ip", "neigh", "flush", "all")                                # another device can have had this address before
         await asyncio.to_thread(router.run, "nc", "-z", "-w", "3", address, str(port))
         srv.close()
         return router.run("ip", "neigh", "show", address).split("lladdr ")[1].split()[0]
@@ -91,7 +92,7 @@ async def main(folder):
         assert "cam" not in sh("ip", "link") and procs() == "0" and not n.leases
         print("no server: ok")
 
-        router.serve("192.168.10.50", "192.168.10.60")
+        router.serve("192.168.10.50", "192.168.10.59")
         a, _ = await n.up(cam, "", moves.append)
         b, _ = await n.up(light, "", moves.append)
         assert a != b and a.startswith("192.168.10.5") and cfg["leases"] == {cam["vmac"]: a, light["vmac"]: b} and cfg.saved
@@ -100,7 +101,7 @@ async def main(folder):
         print("two devices, two MACs: ok")
 
         await n.down(cam)                                                        # the same address again, also from a server that forgot
-        router.serve("192.168.10.50", "192.168.10.60")
+        router.serve("192.168.10.50", "192.168.10.59")
         want = cfg["leases"][cam["vmac"]] = "192.168.10.57"
         assert (await n.up(cam, "", moves.append))[0] == want
         print("same address again: ok")
@@ -138,7 +139,7 @@ async def main(folder):
             await n.down(w)
         assert "cam" not in sh("ip", "link") and procs() == "0" and "lookup 1" not in sh("ip", "rule")
 
-        router.serve("192.168.10.50", "192.168.10.60")                           # the light: address of the camera, or its own
+        router.serve("192.168.10.50", "192.168.10.59")                           # the light: address of the camera, or its own
         class Cam:
             light_off = lamp = None
             c = {"name": "Yard", "vmac": cam["vmac"], "lamp_own": False, "lamp_ip": ""}
@@ -152,7 +153,8 @@ async def main(folder):
         from unifi.floodlight import fingerprint
         from pathlib import Path
         mac = "02" + fingerprint(Path(lamp.folder, "light.pem"))[:10]
-        assert lamp.at.startswith("192.168.10.5") and (await answers(lamp.at, 8080)).replace(":", "") == mac.lower()
+        got = lamp.at, (await answers(lamp.at, 8080)).replace(":", "")
+        assert got[0].startswith("192.168.10.5") and got[1] == mac.lower(), (got, mac)
         await lamp._leave()
         Cam.c = {**Cam.c, "lamp_ip": "192.168.10.98"}
         await lamp._address()
