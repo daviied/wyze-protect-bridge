@@ -15,6 +15,7 @@ from .zoom import MOST
 from .config import Config, check_password, clean_camera, clean_color, clean_track, COLOR, TRACK, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
+from .net import Net, NoAddress
 from .onvif import Device, Discovery, direction
 from .unifi_models import MODELS, closest
 from .unifi_ai import Firmware, UnifiCam
@@ -45,6 +46,7 @@ class Manager:
         self.blink = Blink(cfg["blink"], cfg.save)
         self.blink_new = None                  # a login that waits for its code
         data = os.path.dirname(os.path.abspath(cfg.path))
+        self.net, self.no_address = Net(cfg, GATEWAY), set()
         self.firmware = Firmware(os.path.join(data, "unifi", "firmware.json"))
         self.faces = Faces(os.path.join(data, "faces", "people.json"), lambda: list(self.cams.values()), cfg["faces"])
         self.lock = asyncio.Lock()
@@ -113,7 +115,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", cam.can_talk, cam.has_light and c["lamp"], c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
+            return ("unifi", cam.can_talk, cam.has_light and (c["lamp"], c["lamp_own"], c["lamp_ip"]), c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):
@@ -122,16 +124,17 @@ class Manager:
     async def _net_up(self, cam):
         c, unifi = cam.c, cam.c["protocol"] == "unifi"
         self.net_error.pop(c["id"], None)
+        self.no_address.discard(c["id"])
+        moved = lambda ip: asyncio.create_task(self.moved(c["id"]))
         try:
             if unifi:
                 if not self.cfg["nvr"]:
                     raise RuntimeError("Set the address of the Protect console in Settings")
-                if not c["ip"]:
+                if SHARED and not c["ip"]:
                     raise RuntimeError("Set a camera IP address")
-                if not SHARED:
-                    await asyncio.to_thread(lan.up, c, GATEWAY)
-                dev, bind = UnifiCam(cam, c["ip"], self.cfg["nvr"], self.ai_folder(c["id"]), f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
-                                     f"http://127.0.0.1:{PORT}/internal/{self.key}", self.firmware, self.new_firmware), c["ip"]
+                host = c["ip"] if SHARED else (await self.net.up(c, c["ip"], moved))[0]
+                dev, bind = UnifiCam(cam, host, self.cfg["nvr"], self.ai_folder(c["id"]), f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
+                                     f"http://127.0.0.1:{PORT}/internal/{self.key}", self.firmware, self.new_firmware, None if SHARED else self.net), host
                 self.ai = self.ai or Worker(lambda: [(d.cam, d.sink) for d, _, _ in list(self.devs.values())
                                                      if isinstance(d, UnifiCam) and d.state == "connected"])
             elif SHARED:
@@ -139,18 +142,20 @@ class Manager:
                 port = next(p for p in range(ONVIF, ONVIF + 100) if p not in used)
                 dev, ifname, bind = Device(cam, self.cfg, HOST_IP, port, RTSP), None, "0.0.0.0"
             else:
-                if not c["ip"]:
-                    raise RuntimeError("Set a camera IP address")
-                ifname = await asyncio.to_thread(lan.up, c, GATEWAY)
-                dev, bind = Device(cam, self.cfg, c["ip"], 80, RTSP), c["ip"]
+                host, ifname = await self.net.up(c, c["ip"], moved)
+                dev, bind = Device(cam, self.cfg, host, 80, RTSP), host
             dev.key = self.net_key(cam)
             await dev.start(bind)
             disc = None
             if not SHARED and not unifi:
-                disc = await Discovery.start(dev, ifname, c["ip"])
+                disc = await Discovery.start(dev, ifname, host)
             self.devs[c["id"]] = (dev, disc, dict(c))
         except (RuntimeError, OSError) as e:
             self.net_error[c["id"]] = str(e)
+            if isinstance(e, NoAddress):
+                self.no_address.add(c["id"])
+            if not SHARED:
+                await self.net.down(c)
             log.warning("%s: network: %s", c["name"], e)
 
     def new_firmware(self, first):
@@ -165,7 +170,21 @@ class Manager:
                 dev[1].close()
             await dev[0].stop()
             if not SHARED:
-                await asyncio.to_thread(lan.down, dev[2])
+                await self.net.down(dev[2])
+
+    async def moved(self, cid):
+        """The router gave another address."""
+        async with self.lock:
+            if cid in self.cams and cid in self.devs:
+                await self._net_down(cid)
+                await self._net_up(self.cams[cid])
+
+    async def poll_address(self):
+        while True:
+            await asyncio.sleep(30)
+            for cid in list(self.no_address):
+                if cid in self.cams:
+                    await self.apply(self.cams[cid].c)
 
     async def _remove(self, cid):
         await self._net_down(cid)
@@ -401,7 +420,7 @@ async def state(req):
         cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "",
                      "unifi_auto": unifi_name(closest(c["kind"], c["model"], m.cams[c["id"]].controls)) if c["id"] in m.cams else "",
                      "unifi_now": unifi_name(getattr(dev[0], "sysid", "")) if dev else "",
-                     "unifi": getattr(dev[0], "state", "") if dev else "", "lamp_state": getattr(getattr(dev[0], "lamp", None), "state", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
+                     "unifi": getattr(dev[0], "state", "") if dev else "", "lamp_state": getattr(getattr(dev[0], "lamp", None), "state", "") if dev else "", "lamp_address": getattr(getattr(dev[0], "lamp", None), "at", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
     return web.json_response({
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
@@ -621,7 +640,11 @@ async def signal(req):
 
 
 def check_ip(cfg, c):
-    if c["ip"] and any(o["ip"] == c["ip"] and o["id"] != c["id"] for o in cfg["cameras"]):
+    used = lambda o: [a for a in (o["ip"], o["lamp"] and o["lamp_own"] and o["lamp_ip"]) if a]
+    mine, others = used(c), [a for o in cfg["cameras"] if o["id"] != c["id"] for a in used(o)]
+    if len(set(mine)) < len(mine):
+        raise ValueError("The camera and its light need different IP addresses")
+    if set(mine) & set(others):
         raise ValueError("Another camera uses this IP address")
 
 
@@ -649,6 +672,7 @@ async def edit(req):
 async def delete(req):
     cfg, c = req.app["cfg"], get_cam(req)
     cfg["cameras"].remove(c)
+    cfg["leases"].pop(c["vmac"], None)
     cfg.save()
     await req.app["m"].remove(c["id"])
     for end in ("", "-light"):
@@ -823,9 +847,17 @@ async def lifespan(app):
             await asyncio.to_thread(lan.keep_web_port)
         except (RuntimeError, OSError, ValueError) as e:
             log.warning("web port route: %s", e)
+    wait = [c["id"] for c in app["cfg"]["cameras"] if not c["ip"] and not SHARED]        # these need an answer from the router
+
+    async def rest():
+        for cid in wait:
+            if c := app["cfg"].camera(cid):
+                await m.apply(c)
     for c in list(app["cfg"]["cameras"]):
-        await m.apply(c)
-    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
+        if c["id"] not in wait:
+            await m.apply(c)
+    tasks.append(asyncio.create_task(rest()))
+    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_address, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
     yield
     for t in tasks:
         t.cancel()

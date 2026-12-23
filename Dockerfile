@@ -24,7 +24,7 @@ RUN set -eux; cd /tmp; \
     printf %s "$U" > /opt/agora/agora/version.txt; test -f /opt/agora/agora/agora_sdk/libagora_rtc_sdk.so
 
 FROM python:3.13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core iproute2 netcat-openbsd && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core iproute2 netcat-openbsd udhcpc && rm -rf /var/lib/apt/lists/*
 # Drivers for Intel graphics chips: iHD (2015 and later) and i965 (older)
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" = amd64 ]; then set -eux; \
@@ -52,6 +52,7 @@ ENV PYTHONPATH=/srv:/opt/agora AGORA_LIBS=/opt/agora/agora/agora_sdk DATA_DIR=/d
 RUN go2rtc --version
 RUN LD_LIBRARY_PATH=$AGORA_LIBS python -c "from agora.rtc.agora_service import AgoraService; from agora.rtc.rtc_connection import RTCConnection"
 COPY app app
+RUN command -v udhcpc && test -x app/dhcp.sh
 COPY public public
 RUN python -c "import app.protect_cam; from app.detect import Model, MODEL; Model(); Model(MODEL.replace('tiny', 'nano')); from app.faces import Models; Models()"
 VOLUME /data

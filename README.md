@@ -47,7 +47,8 @@ The camera also wakes when you open live view in Protect, use pan/tilt, or push 
 5. If the image is private, first run `docker login ghcr.io` with a GitHub token that has `read:packages`.
    As an alternative, make the package public (GitHub → Packages → Package settings).
 6. Open `http://SERVER:8480`. Make a password. Add the Wyze or Blink account.
-7. Add each camera. Give each one a free IP address that your router does not give to other devices.
+7. Add each camera. It gets its IP address from your router (DHCP). As an alternative, type a free address that your router does not give to
+   other devices. For a third-party (ONVIF) camera, a typed address or a fixed address in the router is better, because Protect saves it.
 
 To install the app on a phone or laptop, open it through HTTPS (for example, a reverse proxy), then select "Install".
 Do not open the app to the internet without a VPN or an HTTPS proxy.
@@ -163,6 +164,7 @@ For the Solar Cam Pan. Some parts also work on other models. The commands come f
   settings of this app. Dark = the sun times from Settings, or the day times of the camera. The camera itself decides when the picture has color: no
   command for the night mode of the Solar Cam Pan is known, so set Night Vision in the Wyze app. The light command goes through Wyze, so the light
   comes a little late.
+- **Address of the floodlight:** normally the same as the camera, with a different port. You can give it its own address, from the router or typed.
 - **Battery level** is on the camera page. The app asks Wyze each 15 minutes.
 - **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
 - **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.

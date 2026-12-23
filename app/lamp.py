@@ -52,8 +52,9 @@ class Rules:
 
 
 class Lamp:
-    def __init__(self, cam, host, nvr, folder, cert, ready):
+    def __init__(self, cam, host, nvr, folder, cert, ready, net=None):
         self.cam, self.host, self.nvr, self.folder, self.cert, self.ready = cam, host, nvr, os.path.abspath(folder), cert, ready
+        self.net, self.at, self.who = net, "", None             # at: the address of the light
         self.state, self.task, self.light, self.again, self.rules = "wait", None, None, False, Rules(cam)
 
     def start(self):
@@ -66,6 +67,36 @@ class Lamp:
             await asyncio.gather(self.task, return_exceptions=True)
         if self.rules.cause and self.cam.light_off:           # Protect cannot turn it off now
             await self.cam.light(1, send=False)
+        await self._leave()
+
+    async def _leave(self):
+        self.at, self.light = "", None
+        if self.who:
+            await self.net.down(self.who)
+            self.who = None
+
+    async def _again(self):
+        await self.stop()
+        self.start()
+
+    async def _address(self):
+        """The address of the camera, or one of its own. The MAC comes from the certificate, as in protect-camera-bridge."""
+        from pathlib import Path
+        from ipaddress import IPv4Address
+        from unifi.floodlight import create_if_missing, fingerprint
+        c, pem = self.cam.c, Path(self.folder, "light.pem")
+        if self.who and not pem.exists():                     # removed from Protect: a new light with a new MAC
+            await self._leave()
+        if self.at:
+            return
+        if not (self.net and c["lamp_own"]):
+            self.at = self.host
+            return
+        create_if_missing(pem, IPv4Address(self.host), common_name="Protect Floodlight Proxy")
+        mac = "02" + fingerprint(pem)[:10]
+        who = {"vmac": ":".join(mac[i:i + 2] for i in range(0, 12, 2)), "name": c["name"] + " light"}
+        self.at, _ = await self.net.up(who, c["lamp_ip"], lambda ip: asyncio.create_task(self._again()))
+        self.who = who
 
     def forget(self):
         shutil.rmtree(self.folder, ignore_errors=True)
@@ -83,8 +114,9 @@ class Lamp:
         from unifi.floodlight import Floodlight               # only here: the app also works without UniFi AI
         from pathlib import Path
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        await self._address()
         c = self.cam.c
-        light = Floodlight(SimpleNamespace(host=self.nvr, ip=self.host, mac=c["vmac"], name=c["name"][:28], cert=self.cert), cert=f"{self.folder}/light.pem",
+        light = Floodlight(SimpleNamespace(host=self.nvr, ip=self.at, mac=c["vmac"], name=c["name"][:28], cert=self.cert), cert=f"{self.folder}/light.pem",
                            state_dir=Path(self.folder), controller_cert=await asyncio.to_thread(self._pin), click_to_adopt=True)
         light.tls.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
         light.serve = self._serve
@@ -120,6 +152,9 @@ class Lamp:
                     self.state, wait = "rejected", 60
             except ssl.SSLCertVerificationError:
                 self.state, wait = "changed", 60
+            except RuntimeError as e:                         # no address
+                log.warning("%s: light: %s", self.cam.c["name"], e)
+                self.state, wait = "noip", 30
             except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
                 log.warning("%s: light: no connection to Protect (%s)", self.cam.c["name"], getattr(e, "strerror", None) or type(e).__name__)
                 self.state = "busy" if getattr(e, "errno", 0) == errno.EADDRINUSE else "connecting"

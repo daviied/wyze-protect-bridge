@@ -63,7 +63,7 @@ const LOOK = {brightness: 'Brightness', contrast: 'Contrast', saturation: 'Color
 const UNIFI = {adopt: 'Ready. Open Protect and adopt this camera (UniFi camera, not third-party).', rejected: 'Protect rejected the login. Remove the camera from Protect, then push “Adopt again”.',
   connecting: 'Connecting to Protect…', connected: 'Connected to Protect.', stopped: 'The connection to Protect stopped. The app tries again.'};
 const LAMP = {adopt: 'Light: ready. Open Protect and adopt “UP FloodLight”, then link it to this camera.', rejected: 'Light: Protect rejected it. Remove the light from Protect, then push “Adopt light again”.',
-  changed: 'Light: Protect has a new certificate. Remove the light from Protect, then push “Adopt light again”.', busy: 'Light: port 8080 on the address of the camera is in use, so Protect cannot adopt the light.', connecting: 'Light: connecting to Protect…', wait: 'Light: waits until the camera is connected to Protect.', connected: 'Light: connected to Protect.'};
+  changed: 'Light: Protect has a new certificate. Remove the light from Protect, then push “Adopt light again”.', noip: 'Light: it has no address. Your router gave none (DHCP), or the typed address is not possible. The app tries again.', busy: 'Light: port 8080 on the address of the camera is in use, so Protect cannot adopt the light.', connecting: 'Light: connecting to Protect…', wait: 'Light: waits until the camera is connected to Protect.', connected: 'Light: connected to Protect.'};
 const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', blink: 'Internet (Blink)', virtual: 'Virtual'};
 function badges(c) {
   const s = c.status;
@@ -84,7 +84,7 @@ function info(c) {
   const s = c.status;
   return [c.net_error && el('p.err', {}, 'Network: ' + c.net_error), s && s.error && el('p.err', {}, s.error),
     c.unifi && el(c.unifi === 'connected' ? 'p.muted' : 'p.warn', {}, UNIFI[c.unifi]),
-    c.lamp_state && el(c.lamp_state === 'connected' ? 'p.muted' : 'p.warn', {}, LAMP[c.lamp_state]),
+    c.lamp_state && el(c.lamp_state === 'connected' ? 'p.muted' : 'p.warn', {}, LAMP[c.lamp_state] + (c.lamp_own && c.lamp_address ? ` (${c.lamp_address})` : '')),
     s && s.damaged > 2 && el('p.warn', {}, `${s.damaged}% of the pictures from Blink have lost data. The app hides them. Move the camera nearer to the Wi-Fi router.`),
     s && !s.stream_ok && el('p.warn', {}, 'The Protect stream is starting.'),
     s && el('p.muted', {}, `Live today: ${s.live_minutes} min` + (c.address ? ` · ${c.address}` : '') + ` · ${PATH[s.path]}` + (s.battery != null ? ` · Battery ${s.battery}%` : ''))];
@@ -102,7 +102,7 @@ function cams() {
   }
   main.append(g);
   const box = el('div.card', {style: S.cameras.length ? 'margin-top:16px' : ''}, el('h2', {}, 'Add a camera'));
-  const vip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for the virtual camera'});
+  const vip = el('input', {placeholder: 'IP address: automatic', inputMode: 'decimal', 'aria-label': 'IP address for the virtual camera'});
   box.append(el('div.win', {}, el('div', {}, 'Virtual camera ', el('span.muted', {}, 'for tests. You can replace it with a real camera later')),
     el('div.row', {}, !S.shared && vip, btn('Add virtual camera', async () => {
       const r = await api('cameras', 'POST', {virtual: true, ip: vip.value}); await go('cam', r.id); }, accounts() ? '' : 'pri'))));
@@ -112,12 +112,12 @@ function cams() {
     box.querySelectorAll('.found').forEach(x => x.remove());
     if (!list.length) toast('No cameras in your accounts');
     for (const f of list) {
-      const ip = el('input', {placeholder: 'IP address, e.g. 192.168.1.241', inputMode: 'decimal', 'aria-label': 'IP address for ' + f.name});
+      const ip = el('input', {placeholder: 'IP address: automatic', inputMode: 'decimal', 'aria-label': 'IP address for ' + f.name});
       box.append(el('div.win.found', {}, el('div', {}, f.name, ' ', el('span.muted', {}, `${f.model_name} · ${PATH[f.paths[0]]}`)), f.note && el('p.warn', {}, f.note),
         f.added ? el('p.muted', {}, 'Added') : el('div.row', {}, !S.shared && ip,
           btn('Add', async () => { const r = await api('cameras', 'POST', {mac: f.mac, ip: ip.value}); await go('cam', r.id); }, 'pri'))));
     }
-    if (!S.shared) box.append(el('p.muted.win.found', {}, 'Use a free address that your router does not give to other devices.'));
+    if (!S.shared) box.append(el('p.muted.win.found', {}, 'Leave the address empty to get one from your router (DHCP). If you type one, use a free address that your router does not give to other devices.'));
   }));
   main.append(box);
   every(3000, async () => {
@@ -214,7 +214,8 @@ function cam() {
       look = k => ev => { const t = ev.target; e.image[k] = t.type === 'checkbox' ? t.checked : Number(t.value); };
     f.append(el('h2', {}, 'Camera settings'), check('Camera on', e.enabled, set('enabled')),
       field('Name', {value: e.name, maxLength: 40, oninput: set('name')}));
-    if (!S.shared) f.append(field('IP address in Protect', {value: e.ip, inputMode: 'decimal', oninput: set('ip')}));
+    if (!S.shared) f.append(field('IP address in Protect', {value: e.ip, inputMode: 'decimal', placeholder: 'Automatic (DHCP)', oninput: set('ip')},
+      'Leave it empty to get an address from your router.' + (c.address ? ` Now: ${c.address.split(':')[0]}.` : '')));
     f.append(pick('Connection to Protect', e.protocol, [['onvif', 'Third-party camera: motion only'], ['unifi', 'UniFi camera: motion and AI']], stay('protocol')));
     if (e.protocol === 'unifi') f.append(el('p.muted', {}, 'Finds people, vehicles and animals. If you change the connection, remove the camera from Protect and adopt it again.'),
       pick('UniFi model', e.unifi_model, [['auto', 'Auto' + (c.unifi_auto ? `: ${c.unifi_auto}` : '')], ...S.unifi_models], set('unifi_model')),
@@ -233,6 +234,8 @@ function cam() {
       field('Lowest AI score (%)', {type: 'number', min: 20, max: 95, value: e.ai_confidence, oninput: set('ai_confidence', 1)}, 'A higher score gives fewer false alerts.'),
       c.light ? check('Show the light in Protect as a floodlight', e.lamp, ev => e.lamp = ev.target.checked) : '',
       c.light ? el('p.muted', {}, 'You can link it to this camera in Protect. On a battery, the light turns off after 15 minutes at most.') : '',
+      c.light && !S.shared ? check('Give the light its own IP address', e.lamp_own, ev => { e.lamp_own = ev.target.checked; again(); }) : '',
+      c.light && !S.shared && e.lamp_own ? field('IP address of the light', {value: e.lamp_ip, inputMode: 'decimal', placeholder: 'Automatic (DHCP)', oninput: set('lamp_ip')}, 'Leave it empty to get an address from your router.') : '',
       c.lamp_state ? btn('Adopt light again', () => api(`cameras/${c.id}/readopt-light`, 'POST'), '', 'The light waits for Protect') : '',
       c.unifi ? btn('Adopt again', () => api(`cameras/${c.id}/readopt`, 'POST'), '', 'The camera waits for Protect') : '');
     f.append(el('h3', {}, 'When to send live video'), pick('Mode', e.mode, MODES, stay('mode')));

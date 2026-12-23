@@ -50,26 +50,47 @@ def dev_name(cam):
     return "cam" + cam["vmac"].replace(":", "")[-8:]
 
 
-def up(cam, gateway):
+def table(cam):
+    return str(10000 + int(cam["vmac"].replace(":", "")[-4:], 16))
+
+
+def make(cam):
+    """A network interface with the MAC of this camera, still with no address."""
+    p, d = parent(), dev_name(cam)
+    if not p:
+        raise RuntimeError("The container has no LAN network. See the compose file")
+    down(cam)
+    ip("link", "add", d, "link", p[0], "address", cam["vmac"], "type", "macvlan", "mode", "bridge")
+    ip("link", "set", d, "up")
+    return d
+
+
+def check(address):
     import ipaddress
     p = parent()
     if not p:
         raise RuntimeError("The container has no LAN network. See the compose file")
-    name, bits, own = p
-    net = ipaddress.ip_interface(f"{own}/{bits}").network
-    if ipaddress.ip_address(cam["ip"]) not in net or cam["ip"] == own:
-        raise RuntimeError(f"Address must be a free address in {net}")
-    d, table = dev_name(cam), str(10000 + int(cam["vmac"].replace(":", "")[-4:], 16))
-    down(cam)
-    ip("link", "add", d, "link", name, "address", cam["vmac"], "type", "macvlan", "mode", "bridge")
+    net = ipaddress.ip_interface(f"{p[2]}/{p[1]}").network
+    if ipaddress.ip_address(address) not in net or address == p[2]:
+        raise RuntimeError(f"{address} is not possible. It must be a free address in {net}")
+    return net
+
+
+def give(cam, address, gateway):
+    net, d, t = check(address), dev_name(cam), table(cam)
+    ip("addr", "add", f"{address}/{net.prefixlen}", "dev", d, "noprefixroute")
+    # Replies from this address must leave through this interface.
+    ip("route", "replace", str(net), "dev", d, "src", address, "table", t)
+    if gateway:
+        ip("route", "replace", "default", "via", gateway, "dev", d, "table", t)
+    ip("rule", "add", "from", address, "lookup", t)
+
+
+def up(cam, gateway):
+    check(cam["ip"])
     try:
-        ip("addr", "add", f"{cam['ip']}/{bits}", "dev", d, "noprefixroute")
-        ip("link", "set", d, "up")
-        # Replies from this address must leave through this interface.
-        ip("route", "replace", str(net), "dev", d, "src", cam["ip"], "table", table)
-        if gateway:
-            ip("route", "replace", "default", "via", gateway, "dev", d, "table", table)
-        ip("rule", "add", "from", cam["ip"], "lookup", table)
+        d = make(cam)
+        give(cam, cam["ip"], gateway)
     except RuntimeError:
         down(cam)
         raise
@@ -77,7 +98,6 @@ def up(cam, gateway):
 
 
 def down(cam):
-    table = str(10000 + int(cam["vmac"].replace(":", "")[-4:], 16))
-    while subprocess.run(["ip", "rule", "del", "lookup", table], capture_output=True).returncode == 0:
+    while subprocess.run(["ip", "rule", "del", "lookup", table(cam)], capture_output=True).returncode == 0:
         pass
     ip("link", "del", dev_name(cam), check=False)

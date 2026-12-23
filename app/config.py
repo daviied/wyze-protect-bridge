@@ -23,12 +23,13 @@ DEFAULTS = {
     "latitude": None,
     "longitude": None,
     "onvif": {"user": "protect", "password": ""},
+    "leases": {},                                     # last address from the router for each MAC
     "cameras": [],
 }
 COLOR = {"on": False, "seconds": 15}                    # color night vision: light with motion in the dark
 TRACK = {"on": False, "zoom": True}                   # follow a person
 CAMERA = {
-    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "lamp": True, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
+    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "lamp": True, "lamp_own": False, "lamp_ip": "", "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "osd": OSD, "osd_protect": {}, "mic": MIC, "mic_protect": {}, "privacy": [],
     "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "color": COLOR, "color_protect": {}, "pan_time": 3, "ai_far": True, "encoder": "fast", "presets": [], "places": {}, "motor": {"base": None, "turned": [0, 0]}, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
@@ -85,15 +86,16 @@ def clean_camera(old, new):
     """Return `old` updated with the user-editable, validated fields of `new`."""
     import ipaddress
     c = {**CAMERA, **old}
-    for k in ("enabled", "wake_on_view", "hide_logo", "sound", "faces", "talk", "lamp", "ai_far"):
+    for k in ("enabled", "wake_on_view", "hide_logo", "sound", "faces", "talk", "lamp", "lamp_own", "ai_far"):
         if k in new:
             c[k] = bool(new[k])
     if "name" in new:
         name = str(new["name"]).strip()[:40] or c["name"]
         if name != c["name"]:
             c["name"], c["osd"] = name, {**c["osd"], "tag": ""}
-    if "ip" in new:
-        c["ip"] = str(ipaddress.IPv4Address(new["ip"].strip())) if new["ip"].strip() else ""
+    for k in ("ip", "lamp_ip"):                               # empty = from the router (DHCP)
+        if k in new:
+            c[k] = str(ipaddress.IPv4Address(new[k].strip())) if new[k].strip() else ""
     for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun")),
                        ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi")), ("unifi_model", ("auto", *MODELS)), ("zoom", ("auto", "on", "off")), ("ai_model", ("tiny", "nano")), ("encoder", ("fast", "good")), ("ai_source", ("always", "motion", "wyze"))):
         if k in new:

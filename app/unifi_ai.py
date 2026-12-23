@@ -41,13 +41,13 @@ class Firmware:
 class UnifiCam:
     port = 443
 
-    def __init__(self, cam, host, nvr, folder, rtsp, internal, firmware=None, learned=None):
+    def __init__(self, cam, host, nvr, folder, rtsp, internal, firmware=None, learned=None, net=None):
         self.cam, self.host, self.nvr, self.folder, self.rtsp, self.internal = cam, host, nvr, os.path.abspath(folder), rtsp, internal
         self.firmware, self.learned = firmware or Firmware(f"{folder}/firmware.json"), learned or (lambda dev: None)
         self.sysid = choose(cam.c, cam.controls, self.folder)
         self.model, self.platform, _ = details(self.sysid)
         self.talk, self.talk_port = None, 0
-        self.lamp = Lamp(cam, host, nvr, folder + "-light", f"{self.folder}/client.pem", lambda: self.state == "connected") if cam.has_light and cam.c["lamp"] else None
+        self.lamp = Lamp(cam, host, nvr, folder + "-light", f"{self.folder}/client.pem", lambda: self.state == "connected", net) if cam.has_light and cam.c["lamp"] else None
         self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
