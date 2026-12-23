@@ -1,10 +1,12 @@
 """One camera: decides when it is live, runs the session, and reports motion."""
 import asyncio, logging, secrets, time
+from datetime import datetime
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from . import models
 from .config import HEIGHTS
-from .schedule import mode_live
+from .schedule import is_day, mode_live
 from .sources import BlinkSession, Go2rtcSession, VirtualSession
 from .video import Output, Session
 from .wyze import WyzeError
@@ -96,6 +98,7 @@ class Camera:
         self.who = None                             # the person to follow
         self.light_off = None                       # the task that turns the light off
         self.lamp = None                            # called when the light changes
+        self.color_seen, self.color_lit, self.color_job = 0, None, None     # color night vision
         self.zones, self.zone_until = None, {}  # motion zones from Protect, and until when each one has motion
         self.loop = asyncio.get_running_loop()
         self.open_output()
@@ -441,6 +444,7 @@ class Camera:
         if self.virtual and self.c["auto_motion"] and now - self.auto_at > self.c["auto_motion"] * 60:
             self.motion("wyze")
         self.update_flag()
+        self.color_night()
         day = time.strftime("%F")
         if day != self.live_day:
             self.live_day, self.live_seconds = day, 0
@@ -558,6 +562,28 @@ class Camera:
         if self.lamp:
             self.lamp(seconds > 0)
 
+    def dark(self):
+        """The sun, if the place is known. If not, the day times of the camera."""
+        g = self.cfg
+        return not is_day({**self.c, "day_source": "sun"}, datetime.now(ZoneInfo(g["timezone"])), g["latitude"], g["longitude"])
+
+    def color_night(self):
+        """Color night vision as in Protect: each motion in the dark gives light for some seconds."""
+        if not (self.c["color"]["on"] and self.flag and self.flag_until != self.color_seen and self.has_light) or (self.color_job and not self.color_job.done()):
+            return
+        self.color_seen = self.flag_until                     # one time for each motion
+        ours = self.light_off and self.light_off is self.color_lit
+        if ours or (not self.light_off and self.dark()):      # leave a light that somebody else turned on
+            self.color_job = asyncio.create_task(self._color(not ours))
+
+    async def _color(self, send):
+        try:
+            await self.light(self.c["color"]["seconds"], send)
+            self.color_lit = self.light_off
+        except WyzeError as e:
+            log.warning("%s: no light for color night vision: %s", self.c["name"], e)
+            await asyncio.sleep(10)                           # do not ask Wyze again and again
+
     async def _light_off(self, seconds):
         try:
             await asyncio.sleep(seconds)
@@ -567,6 +593,7 @@ class Camera:
                 for wait in (2, 10, 0):
                     try:
                         await self.wyze.light(self.c["mac"], self.c["model"], False)
+                        self.out.motion.mute = time.time() + 6   # the darker picture is not motion
                         if self.lamp:
                             self.lamp(False)
                         break
@@ -619,6 +646,8 @@ class Camera:
                 self.session.send({"resolution": c["source"]})
 
     async def close(self):
+        if self.color_job:
+            self.color_job.cancel()
         if self.pulse:
             self.pulse.cancel()
         if self.light_off:

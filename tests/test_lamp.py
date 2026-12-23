@@ -198,3 +198,47 @@ def cam_with(**kw):
     cam = camera(**kw)
     cam.__class__ = type("Plain", (Camera,), {"controls": False, "digital": False})
     return cam
+
+
+def test_color_night(monkeypatch):
+    """Each motion in the dark gives light. It never touches a light that somebody else turned on."""
+    async def run():
+        cam = camera(color={"on": True, "seconds": 20})
+        cam.color_seen, cam.color_lit, cam.color_job, cam.flag, cam.flag_until = 0, None, None, False, 0
+        dark, spans, real, sent = [False], [], cam._light_off, cam.wyze.sent
+        monkeypatch.setattr(cam, "dark", lambda: dark[0])
+        monkeypatch.setattr(cam, "_light_off", lambda s: spans.append(s) or real(s))
+
+        async def move():
+            cam.flag, cam.flag_until = True, cam.flag_until + 1
+            cam.color_night()
+            await asyncio.sleep(0.01)
+        await move()
+        assert sent == []                                                  # day
+        dark[0] = True
+        cam.color_night()
+        assert not cam.color_job                                           # not again for the same motion
+        await move()
+        await move()
+        assert sent == [True] and spans[-1] == 20 and cam.light_off        # the second motion only makes it longer
+        cam.color_night()
+        await asyncio.sleep(0.01)
+        await cam.light(300)                                               # the user
+        n = len(spans)
+        await move()
+        assert len(spans) == n and spans[-1] == 300
+        await cam.light(0)
+        cam.c["color"] = {"on": False, "seconds": 20}
+        await move()
+        assert not cam.light_off and sent[-1] is False
+        cam.c["color"] = {"on": True, "seconds": 0.05}
+        await move()
+        await asyncio.sleep(0.2)
+        assert not cam.light_off and sent[-1] is False and cam.out.motion.mute > time.time() + 4      # the darker picture is not motion
+        cam.wyze.bad = True
+        n = len(sent)
+        await move()
+        await move()
+        assert len(sent) == n and not cam.light_off and not cam.color_job.done()                       # it waits before the next command
+        cam.color_job.cancel()
+    asyncio.run(run())

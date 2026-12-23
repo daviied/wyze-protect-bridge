@@ -80,9 +80,12 @@ class BridgeCam(RTSPCam):
     async def change_video_settings(self, options):
         """Protect's picture settings. The app applies them."""
         new = {k: options[k] for k in NEUTRAL if options.get(k) is not None}
-        self.image = {**(self.image or {}), **new}
+        color = {k: options[p] for p, k in (("colorNightVision", "on"), ("spotlightDuration", "seconds")) if options.get(p) is not None} if self.args.spotlight else {}
+        self.image = {**(self.image or {}), **new, **({k: options[k] for k in ("colorNightVision", "spotlightDuration") if options.get(k) is not None} if color else {})}
         if new:
             await self._tell(self.args.set_url.format("image"), new)
+        if color:
+            await self._tell(self.args.set_url.format("color"), color)
 
     async def get_video_settings(self):
         return dict(self.image or {})                       # repeat the values, so the sliders in Protect stay

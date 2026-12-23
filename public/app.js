@@ -267,6 +267,10 @@ function cam() {
       field('Back to the full picture after (s, 0 = never)', {type: 'number', min: 0, max: 3600, value: e.zoom_back, oninput: set('zoom_back', 1)}),
       el('p.muted', {}, 'Zoom changes the live view and the recordings. Protect does not record the parts that you do not see. Motion and AI still use the full picture.' +
         (e.protocol === 'unifi' ? ' Protect shows the zoom control only for a PTZ model. If you turn zoom on for a camera with no pan/tilt, save, remove the camera from Protect, push “Adopt again”, then adopt it.' : ' In this connection mode, zoom works only with the buttons in this app.')),
+      c.light ? el('h3', {}, 'Color night vision') : '',
+      c.light ? check('Turn on the light with motion in the dark', e.color.on, ev => e.color.on = ev.target.checked) : '',
+      c.light ? field('Light after motion (s)', {type: 'number', min: 5, max: 900, value: e.color.seconds, oninput: ev => e.color.seconds = Number(ev.target.value)},
+        'This uses more battery. Protect can also change it. If the picture stays black and white, change Night Vision in the Wyze app.') : '',
       e.protocol !== 'unifi' ? '' : el('h3', {}, 'Follow a person'),
       e.protocol !== 'unifi' ? '' : check('Follow a person', e.track.on, ev => e.track.on = ev.target.checked),
       e.protocol !== 'unifi' ? '' : check('Also zoom in', e.track.zoom, ev => e.track.zoom = ev.target.checked),

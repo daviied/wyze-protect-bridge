@@ -159,6 +159,10 @@ For the Solar Cam Pan. Some parts also work on other models. The commands come f
   motion" at all times. Brightness and the motion sensor of a real floodlight are not possible. On a battery, the light stays on for 15 minutes at
   most. A plugged-in camera (mode "Always live") has no limit. If you remove the light from Protect, it is ready for adoption again.
   To turn this off, use "Show the light in Protect as a floodlight" in the camera settings.
+- **Color night vision:** as in Protect, each motion in the dark turns on the light for 5 to 900 seconds. Turn it on in Protect or in the camera
+  settings of this app. Dark = the sun times from Settings, or the day times of the camera. The camera itself decides when the picture has color: no
+  command for the night mode of the Solar Cam Pan is known, so set Night Vision in the Wyze app. The light command goes through Wyze, so the light
+  comes a little late.
 - **Battery level** is on the camera page. The app asks Wyze each 15 minutes.
 - **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
 - **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.

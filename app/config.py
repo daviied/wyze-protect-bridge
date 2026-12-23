@@ -25,11 +25,12 @@ DEFAULTS = {
     "onvif": {"user": "protect", "password": ""},
     "cameras": [],
 }
+COLOR = {"on": False, "seconds": 15}                    # color night vision: light with motion in the dark
 TRACK = {"on": False, "zoom": True}                   # follow a person
 CAMERA = {
     "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "lamp": True, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "osd": OSD, "osd_protect": {}, "mic": MIC, "mic_protect": {}, "privacy": [],
-    "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "pan_time": 3, "ai_far": True, "encoder": "fast", "presets": [], "places": {}, "motor": {"base": None, "turned": [0, 0]}, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
+    "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "color": COLOR, "color_protect": {}, "pan_time": 3, "ai_far": True, "encoder": "fast", "presets": [], "places": {}, "motor": {"base": None, "turned": [0, 0]}, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
@@ -71,6 +72,15 @@ def clean_track(new, old=None):
     return {k: bool(new[k]) if k in new else v for k, v in {**TRACK, **(old or {})}.items()}
 
 
+def clean_color(new, old=None):
+    c = {**COLOR, **(old or {})}
+    if "on" in new:
+        c["on"] = bool(new["on"])
+    if "seconds" in new:
+        c["seconds"] = max(5, min(900, int(new["seconds"])))  # the limits of Protect
+    return c
+
+
 def clean_camera(old, new):
     """Return `old` updated with the user-editable, validated fields of `new`."""
     import ipaddress
@@ -110,6 +120,8 @@ def clean_camera(old, new):
         c["mic"] = clean_mic(new["mic"], c["mic"])
     if "track" in new:
         c["track"] = clean_track(new["track"], c["track"])
+    if "color" in new:
+        c["color"] = clean_color(new["color"], c["color"])
     if "privacy" in new:
         c["privacy"] = clean_privacy(new["privacy"])
     if "ai_types" in new:

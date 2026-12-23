@@ -12,7 +12,7 @@ from .detect import Worker
 from .faces import Faces
 from . import gpu
 from .zoom import MOST
-from .config import Config, check_password, clean_camera, clean_track, TRACK, hash_password, virtual_mac
+from .config import Config, check_password, clean_camera, clean_color, clean_track, COLOR, TRACK, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
 from .onvif import Device, Discovery, direction
@@ -745,7 +745,7 @@ async def child_ptz(req):
     return web.json_response({"ok": True})
 
 
-FROM_PROTECT = {"image": (NEUTRAL, clean_image), "osd": (OSD, clean_osd), "mic": (MIC, clean_mic), "track": (TRACK, clean_track)}
+FROM_PROTECT = {"image": (NEUTRAL, clean_image), "osd": (OSD, clean_osd), "mic": (MIC, clean_mic), "track": (TRACK, clean_track), "color": (COLOR, clean_color)}
 
 
 @routes.post("/internal/{key}/set/{what}/{id}")

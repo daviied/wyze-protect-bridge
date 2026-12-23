@@ -4,11 +4,8 @@ Connection and adoption are done by protect-camera-bridge (MIT). The rules for m
 gets the motion of the linked camera from Protect, and decides itself what to do.
 """
 import asyncio, logging, os, shutil, ssl, time
-from datetime import datetime
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
-from .schedule import is_day
 from .wyze import WyzeError
 
 log = logging.getLogger("lamp")
@@ -135,9 +132,9 @@ class Lamp:
     async def _scene(self, ws):
         """Tell Protect if it is dark, for the option "when dark"."""
         from unifi.floodlight import packet
-        old, g = None, self.cam.cfg
+        old = None
         while True:
-            day = is_day({**self.cam.c, "day_source": "sun"}, datetime.now(ZoneInfo(g["timezone"])), g["latitude"], g["longitude"])
+            day = not self.cam.dark()
             if day != old:
                 old = day
                 await ws.send(packet({"type": "event", "name": "sceneEvent"}, {"scene": "day" if day else "night"}))

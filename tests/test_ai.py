@@ -413,6 +413,12 @@ async def flow(main, cfg, ctx, tmp):
                 got = (await until(flags, 20, "new connection"))[-1]
                 assert got["speaker"] and got["flash"]
                 await con.send("TurnOnColorNightVision", {"spotlightDuration": 20}, False)
+                await con.send("ChangeIspSettings", {"colorNightVision": 1, "spotlightDuration": 30})
+
+                async def color():
+                    back = [m["payload"] for m in con.msgs[n:] if m["functionName"] == "ChangeIspSettings" and m["payload"].get("spotlightDuration") == 30]
+                    return cfg.camera(cid)["color"] == {"on": True, "seconds": 30} and back and back[-1]["colorNightVision"] == 1
+                await until(color, 8, "color night vision")
                 await con.send("Preset", {"action": "go", "index": -1}, False)
                 await con.send("Preset", {"action": "go", "index": 2}, False)
                 await con.send("ChangeTalkbackSettings", {"bindPort": 17004, "typeFmt": "aac"})
