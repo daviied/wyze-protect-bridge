@@ -153,6 +153,12 @@ For the Solar Cam Pan. Some parts also work on other models. The commands come f
 
 - **Light:** use the buttons in the app, or the light action in the Alarm Manager of Protect. The light turns off by itself (1 minute from the app, at
   most 15 minutes from Protect), because it empties the battery.
+- **Floodlight in Protect:** with the UniFi AI connection, the light is also a device of its own, "UP FloodLight". Adopt it after the camera,
+  then select the camera in the settings of the light. Protect can turn it on and off, keep it on, or turn it on with motion of the linked camera
+  (always, or only when dark). Dark = the sun times from Settings, or the day times of the camera. If you link it, the default of Protect is "on
+  motion" at all times. Brightness and the motion sensor of a real floodlight are not possible. On a battery, the light stays on for 15 minutes at
+  most. A plugged-in camera (mode "Always live") has no limit. If you remove the light from Protect, it is ready for adoption again.
+  To turn this off, use "Show the light in Protect as a floodlight" in the camera settings.
 - **Battery level** is on the camera page. The app asks Wyze each 15 minutes.
 - **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
 - **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.

@@ -113,7 +113,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", cam.can_talk, cam.has_light, c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
+            return ("unifi", cam.can_talk, cam.has_light and c["lamp"], c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):
@@ -186,6 +186,16 @@ class Manager:
             await self._net_down(cid)
             dev[0].forget()
             await self._net_up(cam)
+
+    async def readopt_lamp(self, cid):
+        async with self.lock:
+            lamp = getattr((self.devs.get(cid) or [None])[0], "lamp", None)
+            if not lamp:
+                raise ValueError("This light is not in Protect")
+            await lamp.stop()
+            lamp.forget()
+            lamp.light, lamp.state = None, "wait"
+            lamp.start()
 
     async def tick(self):
         while True:
@@ -391,7 +401,7 @@ async def state(req):
         cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "",
                      "unifi_auto": unifi_name(closest(c["kind"], c["model"], m.cams[c["id"]].controls)) if c["id"] in m.cams else "",
                      "unifi_now": unifi_name(getattr(dev[0], "sysid", "")) if dev else "",
-                     "unifi": getattr(dev[0], "state", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
+                     "unifi": getattr(dev[0], "state", "") if dev else "", "lamp_state": getattr(getattr(dev[0], "lamp", None), "state", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})
     return web.json_response({
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
@@ -641,7 +651,8 @@ async def delete(req):
     cfg["cameras"].remove(c)
     cfg.save()
     await req.app["m"].remove(c["id"])
-    shutil.rmtree(req.app["m"].ai_folder(c["id"]), ignore_errors=True)
+    for end in ("", "-light"):
+        shutil.rmtree(req.app["m"].ai_folder(c["id"]) + end, ignore_errors=True)
     return web.json_response({"ok": True})
 
 
@@ -691,6 +702,12 @@ async def preset(req):
 @routes.post("/api/cameras/{id}/readopt")
 async def readopt(req):
     await req.app["m"].readopt(get_cam(req)["id"])
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/cameras/{id}/readopt-light")
+async def readopt_light(req):
+    await req.app["m"].readopt_lamp(get_cam(req)["id"])
     return web.json_response({"ok": True})
 
 

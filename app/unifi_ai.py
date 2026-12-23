@@ -2,6 +2,7 @@
 import asyncio, json, logging, os, re, shutil, socket, sys, time
 
 from .config import HEIGHTS
+from .lamp import Lamp
 from .talk import Talk
 from .zoom import MOST
 from .unifi_models import BUILD, choose, details, remember
@@ -46,6 +47,7 @@ class UnifiCam:
         self.sysid = choose(cam.c, cam.controls, self.folder)
         self.model, self.platform, _ = details(self.sysid)
         self.talk, self.talk_port = None, 0
+        self.lamp = Lamp(cam, host, nvr, folder + "-light", f"{self.folder}/client.pem", lambda: self.state == "connected") if cam.has_light and cam.c["lamp"] else None
         self.news = set()                                   # settings that this app does not know, for the log
         self.state, self.sink, self.proc, self.task = "connecting", 0, None, None
 
@@ -74,6 +76,8 @@ class UnifiCam:
             self.talk = Talk(self.cam)
             self.talk_port = await self.talk.start()
         self.task = asyncio.create_task(self._run())
+        if self.lamp:
+            self.lamp.start()
 
     async def _run(self):
         delay = 3
@@ -117,6 +121,8 @@ class UnifiCam:
             self.proc.terminate()
 
     async def stop(self):
+        if self.lamp:
+            await self.lamp.stop()
         if self.talk:
             self.talk.close()
         if self.task:

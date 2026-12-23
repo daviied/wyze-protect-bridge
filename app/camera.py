@@ -95,6 +95,7 @@ class Camera:
         self.manual = self.followed = self.pulse_end = 0      # times: last command from the user, last person, last motor move
         self.who = None                             # the person to follow
         self.light_off = None                       # the task that turns the light off
+        self.lamp = None                            # called when the light changes
         self.zones, self.zone_until = None, {}  # motion zones from Protect, and until when each one has motion
         self.loop = asyncio.get_running_loop()
         self.open_output()
@@ -532,22 +533,30 @@ class Camera:
     def can_talk(self):
         return self.c["talk"] and models.info(self.c["model"], self.c["kind"])["talk"]
 
-    async def light(self, seconds):
-        """Turn the light on for this time. 0 = off. It never stays on, because it empties the battery."""
+    async def light(self, seconds, send=True):
+        """Turn the light on for this time. 0 = off, None = as long as possible. send=False: it is on, only change the time.
+
+        On a battery, it does not stay on more than 15 minutes.
+        """
+        most = 900 if self.c["mode"] != "always" and self.c["model"] != "LD_CFP" else float("inf")
+        seconds = most if seconds is None else min(seconds, most)
         if not self.has_light:
             raise ValueError("This camera has no light that the app can use")
         old, self.light_off = self.light_off, None
         if old:
             old.cancel()
         try:
-            await self.wyze.light(self.c["mac"], self.c["model"], seconds > 0)
+            if send:
+                await self.wyze.light(self.c["mac"], self.c["model"], seconds > 0)
         except WyzeError:
             if old:                                           # the light can still be on
                 self.light_off = asyncio.create_task(self._light_off(5))
             raise
         self.out.motion.mute = time.time() + 3
         if seconds > 0:
-            self.light_off = asyncio.create_task(self._light_off(min(seconds, 900)))
+            self.light_off = asyncio.create_task(self._light_off(seconds))
+        if self.lamp:
+            self.lamp(seconds > 0)
 
     async def _light_off(self, seconds):
         try:
@@ -558,6 +567,8 @@ class Camera:
                 for wait in (2, 10, 0):
                     try:
                         await self.wyze.light(self.c["mac"], self.c["model"], False)
+                        if self.lamp:
+                            self.lamp(False)
                         break
                     except WyzeError as e:
                         log.warning("%s: the light did not turn off: %s", self.c["name"], e)

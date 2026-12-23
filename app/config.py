@@ -27,7 +27,7 @@ DEFAULTS = {
 }
 TRACK = {"on": False, "zoom": True}                   # follow a person
 CAMERA = {
-    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
+    "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "lamp": True, "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "osd": OSD, "osd_protect": {}, "mic": MIC, "mic_protect": {}, "privacy": [],
     "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "pan_time": 3, "ai_far": True, "encoder": "fast", "presets": [], "places": {}, "motor": {"base": None, "turned": [0, 0]}, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
@@ -75,7 +75,7 @@ def clean_camera(old, new):
     """Return `old` updated with the user-editable, validated fields of `new`."""
     import ipaddress
     c = {**CAMERA, **old}
-    for k in ("enabled", "wake_on_view", "hide_logo", "sound", "faces", "talk", "ai_far"):
+    for k in ("enabled", "wake_on_view", "hide_logo", "sound", "faces", "talk", "lamp", "ai_far"):
         if k in new:
             c[k] = bool(new[k])
     if "name" in new:
