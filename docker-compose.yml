@@ -6,6 +6,7 @@ services:
     image: ghcr.io/daviied/wyze-protect-bridge:latest
     container_name: wyze-protect-bridge
     restart: unless-stopped
+    mac_address: 02:57:50:42:02:40     # keep: without it, the router sees a new device after each start
     ports:
       - "8480:8080"
     environment:
@@ -25,6 +26,7 @@ services:
     networks:
       default: {}
       lan:
+        priority: 1000                 # keep: the MAC address is for this network
         ipv4_address: 192.168.1.240    # CHANGE: a free address for this app
     x-casaos:
       architectures: [amd64, arm64]

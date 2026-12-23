@@ -41,6 +41,22 @@ def keep_web_port():
                 return
 
 
+def keep_lan(gateway):
+    """Packets from the app's own LAN address must leave through its LAN interface. Without this rule, packets to the internet
+    go through Docker and the server, and the router sees this address with the MAC of the server."""
+    p = parent()
+    if p:
+        routes(p[0], p[2], p[1], gateway, "9001")
+
+
+def routes(d, address, prefix, gateway, t):
+    import ipaddress
+    ip("route", "replace", str(ipaddress.ip_interface(f"{address}/{prefix}").network), "dev", d, "src", address, "table", t)
+    ip("route", "replace", *(["default", "via", gateway, "dev", d] if gateway else ["unreachable", "default"]), "table", t)
+    subprocess.run(["ip", "rule", "del", "from", address, "lookup", t], capture_output=True)
+    ip("rule", "add", "from", address, "lookup", t)
+
+
 def own():
     """The addresses of the app itself. The web page must not use the camera addresses: Protect adopts a light on port 8080 there."""
     return [a["local"] for i in json.loads(ip("-j", "addr")) if not i["ifname"].startswith("cam") for a in i["addr_info"] if a["family"] == "inet"]
@@ -79,11 +95,7 @@ def check(address):
 def give(cam, address, gateway):
     net, d, t = check(address), dev_name(cam), table(cam)
     ip("addr", "add", f"{address}/{net.prefixlen}", "dev", d, "noprefixroute")
-    # Replies from this address must leave through this interface.
-    ip("route", "replace", str(net), "dev", d, "src", address, "table", t)
-    if gateway:
-        ip("route", "replace", "default", "via", gateway, "dev", d, "table", t)
-    ip("rule", "add", "from", address, "lookup", t)
+    routes(d, address, net.prefixlen, gateway, t)         # replies from this address must leave through this interface
 
 
 def up(cam, gateway):

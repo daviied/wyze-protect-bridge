@@ -92,6 +92,18 @@ async def main(folder):
         for k, v in (("arp_ignore", 1), ("arp_announce", 2), ("rp_filter", 2)):            # as in the compose file
             with open(f"/proc/sys/net/ipv4/conf/all/{k}", "w") as f:
                 f.write(str(v))
+        sh("ip", "link", "add", "eth0", "type", "veth", "peer", "name", "docker")            # the Docker network, with the default route
+        sh("ip", "link", "set", "docker", "up")
+        sh("ip", "link", "set", "eth0", "up")
+        sh("ip", "addr", "add", "172.18.0.2/16", "dev", "eth0")
+        sh("ip", "route", "add", "default", "via", "172.18.0.1")
+        way = lambda a, to="8.8.8.8": sh("ip", "route", "get", to, "from", a, check=False)
+        assert "dev eth0" in way("192.168.10.240")                               # the fault: it leaves through the server
+        lan.keep_lan("")
+        assert "dev eth0" not in way("192.168.10.240") and "dev eth1" in way("192.168.10.240", "192.168.10.1")
+        lan.keep_lan("192.168.10.1")
+        assert "via 192.168.10.1 dev eth1" in way("192.168.10.240") and "dev eth0" in way("172.18.0.2")
+        print("own address: ok")
         net.WAIT = 4
         class Cfg(dict):
             def save(self): self.saved = True
@@ -114,6 +126,7 @@ async def main(folder):
         b, _ = await n.up(light, "", moves.append)
         assert a != b and a.startswith("192.168.10.5") and cfg["leases"] == {cam["vmac"]: a, light["vmac"]: b} and cfg.saved
         assert await answers(a, 443) == cam["vmac"] and await answers(b, 8080) == light["vmac"]
+        assert "via 192.168.10.1 dev cam" in way(a) and "via 192.168.10.1 dev cam" in way(b)
         assert a not in lan.own() and "192.168.10.240" in lan.own()
         heard = [ear.stdout.readline().strip().split("|") for _ in range(2)]               # the switch gets the LLDP frame of each one
         assert [h[:3] for h in heard] == [[cam["vmac"], "120", "Yard"], [light["vmac"], "120", "Yard light"]], heard

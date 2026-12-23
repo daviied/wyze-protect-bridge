@@ -44,6 +44,7 @@ The camera also wakes when you open live view in Protect, use pan/tilt, or push 
 2. Find the network card and router of the server: `ip route | grep default`. The server must use a cable, not Wi-Fi.
 3. Change the lines marked `CHANGE` in [`docker-compose.yml`](docker-compose.yml).
 4. Paste the file into CasaOS (App Store → Custom Install → Import), or run `docker compose up -d`.
+   Keep the lines `mac_address` and `priority`: without them, Docker makes a new MAC address at each start, and the router lists a new device.
 5. If the image is private, first run `docker login ghcr.io` with a GitHub token that has `read:packages`.
    As an alternative, make the package public (GitHub → Packages → Package settings).
 6. Open `http://SERVER:8480`. Make a password. Add the Wyze or Blink account.

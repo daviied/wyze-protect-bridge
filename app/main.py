@@ -848,6 +848,7 @@ async def lifespan(app):
     if not SHARED:
         try:
             await asyncio.to_thread(lan.keep_web_port)
+            await asyncio.to_thread(lan.keep_lan, GATEWAY)
         except (RuntimeError, OSError, ValueError) as e:
             log.warning("web port route: %s", e)
     wait = [c["id"] for c in app["cfg"]["cameras"] if not c["ip"] and not SHARED]        # these need an answer from the router
