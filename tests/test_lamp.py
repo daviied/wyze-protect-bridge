@@ -134,6 +134,10 @@ async def console(tmp):
         await asyncio.sleep(0.2)
         assert lamp.state == "wait"
         ready.append(1)
+        everywhere = await asyncio.start_server(lambda r, w: w.close(), "0.0.0.0", 8080)      # a program that takes the port
+        await until(lambda: lamp.state == "busy")
+        everywhere.close()
+        page = await asyncio.start_server(lambda r, w: w.close(), ["127.0.0.1"], 8080)        # the web page of the app
         await until(lambda: lamp.state == "adopt")
         await asyncio.sleep(0.5)
         seen = await adopt()
@@ -175,6 +179,7 @@ async def console(tmp):
         await socks[-1].close()
         await until(lambda: lamp.state == "rejected")
         await lamp.stop()
+        page.close()
     (tmp / "a-light" / "protect.crt").write_text((tmp / "client.pem").read_text())
     async with websockets.serve(serve, NVR, 7442, ssl=ctx):                # another certificate than the first one
         lamp = Lamp(cam, CAM, NVR, str(tmp / "a-light"), str(tmp / "client.pem"), lambda: True)

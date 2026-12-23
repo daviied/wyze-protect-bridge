@@ -844,4 +844,4 @@ def make_app(cfg=None):
 if __name__ == "__main__":
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("aiohttp.access").setLevel("WARNING")
-    web.run_app(make_app(), port=PORT, print=None)
+    web.run_app(make_app(), host=None if SHARED else lan.own() or None, port=PORT, print=None)

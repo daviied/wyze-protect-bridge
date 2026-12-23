@@ -41,6 +41,11 @@ def keep_web_port():
                 return
 
 
+def own():
+    """The addresses of the app itself. The web page must not use the camera addresses: Protect adopts a light on port 8080 there."""
+    return [a["local"] for i in json.loads(ip("-j", "addr")) if not i["ifname"].startswith("cam") for a in i["addr_info"] if a["family"] == "inet"]
+
+
 def dev_name(cam):
     return "cam" + cam["vmac"].replace(":", "")[-8:]
 

@@ -63,7 +63,7 @@ const LOOK = {brightness: 'Brightness', contrast: 'Contrast', saturation: 'Color
 const UNIFI = {adopt: 'Ready. Open Protect and adopt this camera (UniFi camera, not third-party).', rejected: 'Protect rejected the login. Remove the camera from Protect, then push “Adopt again”.',
   connecting: 'Connecting to Protect…', connected: 'Connected to Protect.', stopped: 'The connection to Protect stopped. The app tries again.'};
 const LAMP = {adopt: 'Light: ready. Open Protect and adopt “UP FloodLight”, then link it to this camera.', rejected: 'Light: Protect rejected it. Remove the light from Protect, then push “Adopt light again”.',
-  changed: 'Light: Protect has a new certificate. Remove the light from Protect, then push “Adopt light again”.', connecting: 'Light: connecting to Protect…', wait: 'Light: waits until the camera is connected to Protect.', connected: 'Light: connected to Protect.'};
+  changed: 'Light: Protect has a new certificate. Remove the light from Protect, then push “Adopt light again”.', busy: 'Light: port 8080 on the address of the camera is in use, so Protect cannot adopt the light.', connecting: 'Light: connecting to Protect…', wait: 'Light: waits until the camera is connected to Protect.', connected: 'Light: connected to Protect.'};
 const PATH = {auto: 'Automatic', local: 'Local (LAN)', webrtc: 'Internet (WebRTC)', lake: 'Internet (Agora)', blink: 'Internet (Blink)', virtual: 'Virtual'};
 function badges(c) {
   const s = c.status;

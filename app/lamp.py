@@ -3,7 +3,7 @@
 Connection and adoption are done by protect-camera-bridge (MIT). The rules for motion and darkness are here: a real floodlight
 gets the motion of the linked camera from Protect, and decides itself what to do.
 """
-import asyncio, logging, os, shutil, ssl, time
+import asyncio, errno, logging, os, shutil, ssl, time
 from types import SimpleNamespace
 
 from .wyze import WyzeError
@@ -121,7 +121,8 @@ class Lamp:
             except ssl.SSLCertVerificationError:
                 self.state, wait = "changed", 60
             except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
-                log.warning("%s: light: no connection to Protect (%s)", self.cam.c["name"], type(e).__name__)
+                log.warning("%s: light: no connection to Protect (%s)", self.cam.c["name"], getattr(e, "strerror", None) or type(e).__name__)
+                self.state = "busy" if getattr(e, "errno", 0) == errno.EADDRINUSE else "connecting"
             except Exception:
                 log.exception("%s: light", self.cam.c["name"])
                 wait = 30
