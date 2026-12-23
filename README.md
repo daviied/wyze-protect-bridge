@@ -157,6 +157,20 @@ For the Solar Cam Pan. Some parts also work on other models. The commands come f
 - **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
 - **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.
 
+## CPU use
+
+Each live camera needs a decoder and an encoder. Measured at 1080p and 15 fps on the test computer, as a part of **one** CPU core:
+
+| Step | CPU |
+|---|---|
+| Encoder, live | 45 % (70 % with **Video compression: Better**) |
+| Encoder, camera asleep (black picture) | 23 % |
+| Decoder, 1080p / 2K H.264 / 2K H.265 | 17 % / 28 % / 44 % |
+| Each AI check, with small persons | 0.1 to 0.15 s |
+
+To use less: lower the Protect resolution (720p has less than half of the pixels) and the frame rate, select HD or SD as the camera quality, and turn off
+AI, small persons or tracking where you do not need them.
+
 ## Digital zoom
 
 The server cuts out a part of the picture and enlarges it, 4 times at most. This works for each Wyze, Blink and virtual camera.

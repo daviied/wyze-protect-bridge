@@ -209,9 +209,12 @@ class Sound:
 class Output:
     """Constant H.264 output with two qualities: main and sub (360p)."""
 
+    preset = "superfast"
+
     def __init__(self, cam, url, on_motion):
         self.url, self.on_motion = url, on_motion
         self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
+        self.preset = {"fast": "superfast", "good": "veryfast"}[cam["encoder"]]
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
         self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
         self.full = None                          # the picture before the digital zoom, for motion and AI
@@ -275,7 +278,7 @@ class Output:
 
     def _cmd(self, audio=None):
         g = str(self.fps)                                    # a key picture each second: live view opens faster
-        x = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
+        x = ["-c:v", "libx264", "-preset", self.preset, "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
              "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "1" if self.fps <= 20 else "2",      # a second thread adds a delay of one picture
              # One slice for each picture. The live view of Protect shows only the first slice, and smears the rest.
              "-x264-params", "sliced-threads=0:slices=1"]
@@ -288,7 +291,7 @@ class Output:
         return ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{self.w}x{self.h}",
                 "-framerate", str(self.fps), "-i", "-",
                 *(["-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", str(Sound.RATE), "-ac", "1", "-i", f"pipe:{audio}"]
-                  if audio is not None else []), "-filter_complex", "[0:v]split[a][b];[b]scale=640:360[c]",
+                  if audio is not None else []), "-filter_complex", "[0:v]split[a][b];[b]scale=640:360:flags=fast_bilinear[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
 
     def _run(self):

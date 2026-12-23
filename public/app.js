@@ -276,6 +276,8 @@ function cam() {
       el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)),
         pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
         field('Bitrate (kbit/s)', {type: 'number', min: 200, max: 12000, step: 100, value: e.bitrate, oninput: set('bitrate', 1)})),
+      pick('Video compression', e.encoder, [['fast', 'Low CPU (normal)'], ['good', 'Better at low bitrates, more CPU']], set('encoder')),
+      el('p.muted', {}, 'To use less CPU: lower the Protect resolution and the frame rate. Both change the load the most.'),
       S.faces ? check('Tell me who is there (faces)', e.faces, set('faces')) : '',
       check('Sound', e.sound, set('sound')), el('p.muted', {}, 'Also records sound. In some places, the law requires that people agree to this.'),
       c.talk && e.protocol === 'unifi' ? check('Two-way talk (test)', e.talk, set('talk')) : '',
