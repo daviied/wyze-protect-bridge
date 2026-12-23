@@ -265,6 +265,14 @@ detection while live are local.
 Cameras on the **local** path send video on your LAN only. The app keeps their address and key, so video continues if the
 internet stops. Login and Wyze motion events use the cloud.
 
+## Updates
+
+**Settings → Updates** shows the version, looks for a new one, and can install it: with the button, or automatically at night (off by default).
+The installation needs the `updater` service, the label and `UPDATE_TOKEN` from [`docker-compose.yml`](docker-compose.yml). Use the same long
+random text in `UPDATE_TOKEN` and `WATCHTOWER_HTTP_API_TOKEN`. The updater is [Watchtower](https://github.com/nicholas-fedor/watchtower). It has
+access to Docker, thus full control of the server; it has no port on the network, and updates only the container with the label. If you do not
+want this, remove these lines: the check still works. An update changes only the image, not your compose file.
+
 ## UniFi topology
 
 The cameras can show below the server in the topology view of UniFi Network. Install LLDP on the server one time, with the name of
@@ -288,6 +296,7 @@ the view, so this is not certain. UniFi also selects the icons: to change one, o
 | `RTSP_PORT` | `8554` | RTSP port |
 | `G5PRO_FIRMWARE`, `AIPTZ_FIRMWARE` | `5.6.29`, `5.6.27` | Firmware version that Protect sees (UniFi AI) |
 | `LOG_LEVEL` | `INFO` | `DEBUG` also shows Agora SDK messages |
+| `UPDATE_TOKEN` | – | Same text as `WATCHTOWER_HTTP_API_TOKEN` of the updater |
 | `NET_MODE` | – | `shared`: no camera IP addresses. ONVIF uses ports 8081, 8082… on `HOST_IP`. Protect then accepts only one camera |
 
 Passwords and keys are in `/data/config.json` (mode 0600).

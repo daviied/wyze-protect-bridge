@@ -376,6 +376,17 @@ function settings() {
     check('Use the Intel graphics chip for the video', s.gpu, async ev => { await api('settings', 'PUT', {...s, gpu: ev.target.checked}); toast('Saved'); await load(); }),
     el('p' + (S.gpu.works || !s.gpu ? '.muted' : '.warn'), {}, S.gpu.text),
     el('p.muted', {}, 'It needs the lines “devices: /dev/dri” in the compose file. Blink video and the local Wyze path always use the CPU to decode.')));
+  const u = S.update, up = el('div.card', {}, el('h2', {}, 'Updates'),
+    el('p', {}, 'Version: ', el('code', {}, u.version || 'test version'), u.checked ? (u.new ? el('span.warn', {}, ` · New version ${u.latest}` + (u.date ? ` (${new Date(u.date).toLocaleDateString()})` : '')) : u.version ? ' · Up to date' : '') : ''),
+    u.checked ? el('p.muted', {}, 'Last check: ' + new Date(u.checked * 1000).toLocaleString()) : '',
+    u.busy ? el('p.warn', {}, 'The update runs. The app starts again in some minutes, and cameras stop for a short time.') : '',
+    u.error ? el('p.err', {}, u.error) : '',
+    el('div.row', {}, btn('Check for updates', async () => { const r = await api('update/check', 'POST'); await go('set'); toast(r.new ? 'There is a new version' : 'The app is up to date'); }),
+      u.new && u.can && !u.busy && btn('Update now', async () => { await api('update/install', 'POST'); await go('set'); }, 'pri')),
+    u.can ? check('Update automatically at night (3:00 to 4:00)', u.auto, async ev => { await api('settings', 'PUT', {...s, auto_update: ev.target.checked}); toast('Saved'); await load(); })
+      : el('p.muted', {}, 'To update from this page, or automatically, add the “updater” lines to the compose file. The README shows them.'));
+  g.append(up);
+  if (u.busy) every(5000, async () => { const old = u.version; await load(); if (view === 'set' && S.update && S.update.version !== old) location.reload(); });
   if (!S.shared) g.append(el('div.card', {}, el('h2', {}, 'UniFi topology'),
     check('Show the cameras below the server (LLDP)', s.topology, async ev => { await api('settings', 'PUT', {...s, topology: ev.target.checked}); toast('Saved'); await load(); }),
     el('p.muted', {}, 'Also install LLDP (lldpd) on the server, one time. The README gives the commands. The view can take some minutes to change.'),

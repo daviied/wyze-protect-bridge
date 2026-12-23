@@ -55,6 +55,8 @@ COPY app app
 RUN command -v udhcpc && test -x app/dhcp.sh
 COPY public public
 RUN python -c "import app.protect_cam; from app.detect import Model, MODEL; Model(); Model(MODEL.replace('tiny', 'nano')); from app.faces import Models; Models()"
+ARG REVISION=
+ENV REVISION=$REVISION
 VOLUME /data
 EXPOSE 8080 8554
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"
