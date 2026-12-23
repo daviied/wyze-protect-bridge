@@ -168,6 +168,24 @@ Each live camera needs a decoder and an encoder. Measured at 1080p and 15 fps on
 | Decoder, 1080p / 2K H.264 / 2K H.265 | 17 % / 28 % / 44 % |
 | Each AI check, with small persons | 0.1 to 0.15 s |
 
+### Intel graphics chip
+
+The chip can do the encoding, the smaller second stream, and the decoding of the Solar Cam. Then the CPU has much less to do.
+
+1. On the server, run `ls /dev/dri`. It must show `renderD128`. If it does not, do not do step 2: the container cannot start.
+2. Add these lines to the compose file, at the same level as `cap_add:`, then install it again:
+   ```yaml
+       devices:
+         - /dev/dri:/dev/dri
+   ```
+3. **Settings → Graphics chip** in the app shows if it works.
+
+At the start, the app encodes a short test video on the chip and checks each picture. If something is wrong, or if the chip stops later, the CPU does the
+work. The image has the drivers for amd64 only. AI, Blink decoding, the local Wyze path, zoom and picture settings stay on the CPU. This was not yet
+tested with a real chip.
+
+### Without the chip
+
 To use less: lower the Protect resolution (720p has less than half of the pixels) and the frame rate, select HD or SD as the camera quality, and turn off
 AI, small persons or tracking where you do not need them.
 

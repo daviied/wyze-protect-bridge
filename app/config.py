@@ -17,6 +17,7 @@ DEFAULTS = {
     "wyze": {"email": "", "password": "", "api_id": "", "api_key": "", "totp": ""},
     "blink": {"email": "", "login": {}},
     "timezone": os.environ.get("TZ") or "UTC",
+    "gpu": True,                                      # use the Intel graphics chip, if it works
     "nvr": "",                                        # address of the Protect console, for UniFi AI
     "faces": False,                                   # face identification
     "latitude": None,

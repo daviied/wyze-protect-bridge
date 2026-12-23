@@ -13,6 +13,9 @@ services:
       LAN_GATEWAY: 192.168.1.1         # CHANGE: your router
     volumes:
       - /DATA/AppData/wyze-protect-bridge:/data
+    # Intel graphics chip (less CPU): remove the "#" of the next 2 lines. First check that "ls /dev/dri" on the server shows renderD128.
+    # devices:
+    #   - /dev/dri:/dev/dri
     cap_add:
       - NET_ADMIN                      # makes one IP address for each camera
     sysctls:

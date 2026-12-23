@@ -25,6 +25,13 @@ RUN set -eux; cd /tmp; \
 
 FROM python:3.13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core iproute2 netcat-openbsd && rm -rf /var/lib/apt/lists/*
+# Drivers for Intel graphics chips: iHD (2015 and later) and i965 (older)
+ARG TARGETARCH
+RUN if [ "$TARGETARCH" = amd64 ]; then set -eux; \
+      sed -i 's/^Components: main$/Components: main contrib non-free/' /etc/apt/sources.list.d/debian.sources; \
+      apt-get update; apt-get install -y --no-install-recommends intel-media-va-driver-non-free i965-va-driver-shaders vainfo; rm -rf /var/lib/apt/lists/*; \
+      test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so; test -f /usr/lib/x86_64-linux-gnu/dri/i965_drv_video.so; ffmpeg -v error -encoders | grep h264_vaapi; \
+    fi
 WORKDIR /srv
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-ai.txt && pip install --no-cache-dir --no-deps -r requirements-bridge.txt

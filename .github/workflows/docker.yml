@@ -30,7 +30,7 @@ jobs:
           for n in obama obama2 biden; do curl -fsSLo faces/$n.jpg $F/$n.jpg; done
           docker create --name mtx bluenviron/mediamtx:1.15.0 && docker cp mtx:/mediamtx ./mediamtx-bin
           ./go2rtc/build.sh $PWD/go2rtc-bin
-      - run: MEDIAMTX=$PWD/mediamtx-bin GO2RTC=$PWD/go2rtc-bin AI_MODEL=$PWD/yolox_tiny.onnx AI_PHOTO=$PWD/dog.jpg FACE_MODELS=$PWD/faces FACE_PHOTOS=$PWD/faces timeout 420 python -m pytest -q
+      - run: MEDIAMTX=$PWD/mediamtx-bin GO2RTC=$PWD/go2rtc-bin AI_MODEL=$PWD/yolox_tiny.onnx AI_PHOTO=$PWD/dog.jpg FACE_MODELS=$PWD/faces FACE_PHOTOS=$PWD/faces timeout 600 python -m pytest -q
   image:
     needs: test
     if: github.event_name != 'pull_request'

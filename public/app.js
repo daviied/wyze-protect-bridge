@@ -359,6 +359,10 @@ function settings() {
     el('div.two', {}, el('label', {}, el('span', {}, 'Latitude'), lat), el('label', {}, el('span', {}, 'Longitude'), lon)),
     el('p.muted', {}, 'The place is necessary only for sunrise and sunset.'),
     el('div.row', {}, el('button.pri', {}, 'Save'), btn('Use this device’s time zone', async () => { tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone; }))));
+  g.append(el('div.card', {}, el('h2', {}, 'Graphics chip'),
+    check('Use the Intel graphics chip for the video', s.gpu, async ev => { await api('settings', 'PUT', {...s, gpu: ev.target.checked}); toast('Saved'); await load(); }),
+    el('p' + (S.gpu.works || !s.gpu ? '.muted' : '.warn'), {}, S.gpu.text),
+    el('p.muted', {}, 'It needs the lines “devices: /dev/dri” in the compose file. Blink video and the local Wyze path always use the CPU to decode.')));
   main.append(g);
 }
 

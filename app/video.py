@@ -6,6 +6,7 @@ import io, json, logging, os, struct, subprocess, sys, threading, time
 
 import numpy as np
 
+from . import gpu
 from .look import Look
 from .zoom import Zoom
 from .osd import Overlay, Privacy
@@ -99,7 +100,8 @@ class Session:
         self.hear = hear
         self.w, self.h, self.on_frame = w, h, on_frame
         self.started, self.first, self.dead, self.error = time.time(), 0, False, ""
-        self.dec = None
+        self.dec = self.hw = None
+        self.fed = 0                              # pictures for this decoder
         self.lock = threading.Lock()
         # The SDK libraries are visible only to the receiver, so they cannot replace those of ffmpeg.
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "LD_LIBRARY_PATH": os.environ.get("AGORA_LIBS", "")}
@@ -137,7 +139,17 @@ class Session:
                 if c != codec:
                     codec = c
                     self._decoder(CODEC[c])
-                self.dec.stdin.write(data + END[c])
+                try:
+                    self.dec.stdin.write(data + END[c])
+                    self.fed += 1
+                    bad = self.hw and not self.seen and self.fed > 90      # some seconds of video, but no picture
+                except OSError:                               # the decoder stopped
+                    if self.dead or not self.hw:
+                        raise
+                    bad = True
+                if bad:
+                    gpu.failed("decode")
+                    self._decoder(CODEC[c])
         except (OSError, ValueError, KeyError):
             pass
         self.dead = True
@@ -149,7 +161,10 @@ class Session:
         with self.lock:
             if self.dead:
                 raise OSError("closed")
-            self.dec = spawn(["ffmpeg", "-v", "error", *FAST, "-probesize", "32", "-analyzeduration", "0",      # do not lose the first pictures
+            chip = gpu.chip()
+            self.hw = chip and chip["decode"]
+            self.fed = self.seen = 0
+            self.dec = spawn(["ffmpeg", "-v", "error", *(gpu.decoder(chip["dev"]) if self.hw else []), *FAST, "-probesize", "32", "-analyzeduration", "0",      # do not lose the first pictures
                               "-f", fmt, "-i", "-", "-an", "-vf", vf, *RAW], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         kill(old)
         threading.Thread(target=self._frames, args=(self.dec,), daemon=True).start()
@@ -159,6 +174,7 @@ class Session:
         try:
             while f := read_exact(dec.stdout, size):
                 self.first = self.first or time.time()
+                self.seen += dec is self.dec
                 self.on_frame(self, f)
         except (OSError, ValueError):
             pass
@@ -276,7 +292,7 @@ class Output:
         slot = self.slot
         return self.overlay(slot, self.stats) if slot is not None and time.time() - self.t < STALE else self.black
 
-    def _cmd(self, audio=None):
+    def _cmd(self, audio=None, chip=None):
         g = str(self.fps)                                    # a key picture each second: live view opens faster
         x = ["-c:v", "libx264", "-preset", self.preset, "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
              "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "1" if self.fps <= 20 else "2",      # a second thread adds a delay of one picture
@@ -285,25 +301,27 @@ class Output:
 
         def out(label, rate, name):
             sound = ["-map", "1:a", "-c:a", "aac", "-b:a", "32k"] if audio is not None else []
-            return ["-map", label, *sound, *x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",
+            video = gpu.encoder(chip["mode"], self.fps, rate) if chip else [*x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k"]
+            return ["-map", label, *sound, *video,
                     "-max_interleave_delta", "1", "-muxdelay", "0",      # do not wait for sound, and do not collect it
                     "-f", "rtsp", "-rtsp_transport", "tcp", f"{self.url}/{name}"]
-        return ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{self.w}x{self.h}",
+        return ["ffmpeg", "-v", "error", *(["-vaapi_device", chip["dev"]] if chip else []), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{self.w}x{self.h}",
                 "-framerate", str(self.fps), "-i", "-",
                 *(["-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", str(Sound.RATE), "-ac", "1", "-i", f"pipe:{audio}"]
-                  if audio is not None else []), "-filter_complex", "[0:v]split[a][b];[b]scale=640:360:flags=fast_bilinear[c]",
+                  if audio is not None else []), "-filter_complex", gpu.FILTER if chip else "[0:v]split[a][b];[b]scale=640:360:flags=fast_bilinear[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
 
     def _run(self):
         while self.running:
             hear, say = os.pipe() if self.track else (None, None)
-            p = spawn(self._cmd(hear), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
+            chip = gpu.chip()
+            p = spawn(self._cmd(hear, chip), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
             if self.track:
                 os.close(hear)
             start, n = time.monotonic(), 0
             nxt = start
             try:
-                while self.running:
+                while self.running and chip is gpu.chip():     # or the user changed the setting
                     if self.track:                            # the same time of sound for each picture, so both stay together
                         n += 1
                         os.write(say, self.sound.take(Sound.RATE * n // self.fps - Sound.RATE * (n - 1) // self.fps))
@@ -318,6 +336,8 @@ class Output:
                         nxt = time.monotonic()
             except OSError:
                 log.warning("encoder stopped, restart")
+                if chip and self.running:
+                    gpu.failed("encode")
             kill(p)
             if self.track:
                 os.close(say)
