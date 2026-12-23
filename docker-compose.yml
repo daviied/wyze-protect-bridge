@@ -12,9 +12,6 @@ services:
     environment:
       TZ: America/Chicago              # CHANGE: your time zone
       LAN_GATEWAY: 192.168.1.1         # CHANGE: your router
-      UPDATE_TOKEN: change-this-text   # CHANGE: any long random text
-    labels:
-      com.centurylinklabs.watchtower.enable: "true"
     volumes:
       - /DATA/AppData/wyze-protect-bridge:/data
     # Intel graphics chip (less CPU): remove the "#" of the next 2 lines. First check that "ls /dev/dri" on the server shows renderD128.
@@ -40,19 +37,6 @@ services:
       description:
         en_us: Shows Wyze and Blink cameras in UniFi Protect.
       port_map: "8480"
-  updater:                             # installs new versions of this app. Only it has access to Docker
-    image: nickfedor/watchtower:1.25.1
-    container_name: wyze-protect-bridge-updater
-    restart: unless-stopped
-    environment:
-      WATCHTOWER_HTTP_API_ENDPOINTS: update
-      WATCHTOWER_HTTP_API_TOKEN: change-this-text   # CHANGE: the same text
-      WATCHTOWER_LABEL_ENABLE: "true"  # only containers with the label above
-      WATCHTOWER_CLEANUP: "true"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - default
 networks:
   default: {}
   lan:

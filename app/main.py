@@ -17,7 +17,7 @@ from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
 from .net import Net, NoAddress
 from .onvif import Device, Discovery, direction
-from .update import Updater
+from .update import Updates
 from .unifi_models import MODELS, closest
 from .unifi_ai import Firmware, UnifiCam
 from .video import jpeg
@@ -47,7 +47,7 @@ class Manager:
         self.blink = Blink(cfg["blink"], cfg.save)
         self.blink_new = None                  # a login that waits for its code
         data = os.path.dirname(os.path.abspath(cfg.path))
-        self.updater = Updater(cfg)
+        self.updates = Updates()
         self.net, self.no_address = Net(cfg, GATEWAY), set()
         self.firmware = Firmware(os.path.join(data, "unifi", "firmware.json"))
         self.faces = Faces(os.path.join(data, "faces", "people.json"), lambda: list(self.cams.values()), cfg["faces"])
@@ -428,7 +428,7 @@ async def state(req):
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
-        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"], "auto_update": cfg["auto_update"]}, "gpu": gpu.status(), "update": m.updater.status(),
+        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"]}, "gpu": gpu.status(), "update": m.updates.status(),
         "faces": cfg["faces"], "unifi_models": [[k, v[0].removeprefix("UVC ")] for k, v in MODELS.items()],
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
@@ -558,8 +558,6 @@ async def settings(req):
         import ipaddress
         nvr = str(ipaddress.IPv4Address(nvr))
     cfg.d.update(timezone=d["timezone"], latitude=lat, longitude=lon, nvr=nvr)
-    if "auto_update" in d:
-        cfg.d["auto_update"] = d["auto_update"] is True
     if "topology" in d:
         cfg.d["topology"] = d["topology"] is True
         req.app["m"].net.tell(*([] if cfg["topology"] else [0]))
@@ -574,15 +572,9 @@ async def settings(req):
 
 @routes.post("/api/update/check")
 async def update_check(req):
-    u = req.app["m"].updater
+    u = req.app["m"].updates
     await u.check()
     return web.json_response(u.status())
-
-
-@routes.post("/api/update/install")
-async def update_install(req):
-    await req.app["m"].updater.install()
-    return web.json_response({"ok": True})
 
 
 @routes.get("/api/discover")
@@ -878,7 +870,7 @@ async def lifespan(app):
         if c["id"] not in wait:
             await m.apply(c)
     tasks.append(asyncio.create_task(rest()))
-    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_address, m.net.announce, m.updater.run, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
+    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_address, m.net.announce, m.updates.run, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
     yield
     for t in tasks:
         t.cancel()
