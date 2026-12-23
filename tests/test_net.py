@@ -28,6 +28,14 @@ while True:
 """
 
 
+@pytest.mark.skipif(os.geteuid() or not (shutil.which("udhcpc") and shutil.which("udhcpd") and os.environ.get("MEDIAMTX")), reason="needs root, udhcpc, udhcpd and MEDIAMTX")
+def test_app(tmp_path):
+    """The complete app on the simulated LAN."""
+    r = subprocess.run(["unshare", "-n", sys.executable, __file__, str(tmp_path), "app"], cwd=HERE, env={**os.environ, "PYTHONPATH": HERE + os.pathsep + os.environ.get("PYTHONPATH", "")},
+                       capture_output=True, text=True, timeout=100)
+    assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout + r.stderr
+
+
 def sh(*a, check=True):
     return subprocess.run(a, check=check, capture_output=True, text=True).stdout
 
@@ -70,6 +78,82 @@ class Router:
         self.ns.terminate()
 
 
+def wire():
+    """The network of the container, as Docker makes it."""
+    sh("ip", "link", "set", "lo", "up")
+    sh("ip", "link", "set", "v0", "up")
+    sh("ip", "link", "add", "link", "v0", "name", "eth1", "type", "macvlan", "mode", "bridge")
+    sh("ip", "addr", "add", "192.168.10.240/24", "dev", "eth1")
+    sh("ip", "link", "set", "eth1", "up")
+    for k, v in (("arp_ignore", 1), ("arp_announce", 2), ("rp_filter", 2)):            # as in the compose file
+        with open(f"/proc/sys/net/ipv4/conf/all/{k}", "w") as f:
+            f.write(str(v))
+
+
+async def whole(folder):
+    """Four cameras: typed address and DHCP, ONVIF and UniFi. Then a restart: all must come back."""
+    import aiohttp
+    router, log = Router(folder), open(os.path.join(folder, "app.log"), "w+")
+    env = {**os.environ, "DATA_DIR": os.path.join(folder, "data"), "PORT": "8480", "RTSP_PORT": "18554", "MEDIAMTX_API_PORT": "19997"}
+    run = lambda: subprocess.Popen([sys.executable, "-m", "app.main"], env=env, stdout=log, stderr=log)
+    app = None
+    try:
+        wire()
+        router.serve("192.168.10.50", "192.168.10.59")
+        app = run()
+        async with aiohttp.ClientSession("http://127.0.0.1:8480", headers={"X-Requested-With": "bridge"}, cookie_jar=aiohttp.CookieJar(unsafe=True)) as s:
+            async def call(method, path, body=None):
+                async with s.request(method, "/api/" + path, json=body) as r:
+                    d = await r.json()
+                    assert r.status == 200, (path, r.status, d)
+                    return d
+
+            async def ready():
+                for _ in range(200):
+                    try:
+                        cams = (await call("GET", "state")).get("cameras")
+                        if cams is None or cams and all(c["address"] for c in cams):
+                            return cams
+                        assert not cams or not any(c["net_error"] for c in cams), [c["net_error"] for c in cams]
+                    except aiohttp.ClientError:
+                        pass
+                    await asyncio.sleep(0.2)
+                raise AssertionError("the cameras did not start")
+            for _ in range(100):
+                try:
+                    await call("POST", "setup", {"password": "password1"})
+                    break
+                except aiohttp.ClientError:
+                    await asyncio.sleep(0.1)
+            await call("PUT", "settings", {"timezone": "UTC", "nvr": "192.168.10.1", "topology": True})
+            for ip, protocol in (("192.168.10.91", "onvif"), ("", "onvif"), ("192.168.10.92", "unifi"), ("", "unifi")):
+                cid = (await call("POST", "cameras", {"virtual": True, "ip": ip}))["id"]
+                await call("PUT", "cameras/" + cid, {"protocol": protocol})
+            first = {c["id"]: c["address"].split(":")[0] for c in await ready()}
+            assert len(set(first.values())) == 4 and {"192.168.10.91", "192.168.10.92"} < set(first.values()), first
+            await call("PUT", "settings", {"timezone": "UTC", "topology": False})
+            await call("PUT", "settings", {"timezone": "UTC", "topology": True})
+            app.terminate()
+            app.wait(20)
+            app = run()
+            again = {c["id"]: c["address"].split(":")[0] for c in await ready()}
+            assert again == first, (first, again)
+            await call("DELETE", "cameras/" + cid)
+        log.seek(0)
+        text = log.read()
+        assert "Traceback" not in text and "Error" not in text, text[-6000:]
+        print("ALL OK")
+    except BaseException:
+        log.seek(0)
+        print(log.read()[-6000:])
+        raise
+    finally:
+        if app and app.poll() is None:
+            app.terminate()                                                      # not kill: the app also stops its helpers
+            app.wait(20)
+        router.close()
+
+
 async def main(folder):
     from app import lan, net
     from app.lamp import Lamp
@@ -84,14 +168,7 @@ async def main(folder):
         srv.close()
         return router.run("ip", "neigh", "show", address).split("lladdr ")[1].split()[0]
     try:
-        sh("ip", "link", "set", "lo", "up")
-        sh("ip", "link", "set", "v0", "up")
-        sh("ip", "link", "add", "link", "v0", "name", "eth1", "type", "macvlan", "mode", "bridge")
-        sh("ip", "addr", "add", "192.168.10.240/24", "dev", "eth1")
-        sh("ip", "link", "set", "eth1", "up")
-        for k, v in (("arp_ignore", 1), ("arp_announce", 2), ("rp_filter", 2)):            # as in the compose file
-            with open(f"/proc/sys/net/ipv4/conf/all/{k}", "w") as f:
-                f.write(str(v))
+        wire()
         sh("ip", "link", "add", "eth0", "type", "veth", "peer", "name", "docker")            # the Docker network, with the default route
         sh("ip", "link", "set", "docker", "up")
         sh("ip", "link", "set", "eth0", "up")
@@ -105,9 +182,8 @@ async def main(folder):
         assert "via 192.168.10.1 dev eth1" in way("192.168.10.240") and "dev eth0" in way("172.18.0.2")
         print("own address: ok")
         net.WAIT = 4
-        class Cfg(dict):
-            def save(self): self.saved = True
-        cfg, moves = Cfg(leases={}, topology=True), []
+        from app.config import Config
+        cfg, moves = Config(os.path.join(folder, "config.json")), []             # the real settings object
         ear = subprocess.Popen(router.cmd(sys.executable, "-c", LISTEN), stdout=subprocess.PIPE, text=True)
         assert ear.stdout.readline() == "ready\n"
         n = net.Net(cfg)
@@ -124,7 +200,7 @@ async def main(folder):
         router.serve("192.168.10.50", "192.168.10.59")
         a, _ = await n.up(cam, "", moves.append)
         b, _ = await n.up(light, "", moves.append)
-        assert a != b and a.startswith("192.168.10.5") and cfg["leases"] == {cam["vmac"]: a, light["vmac"]: b} and cfg.saved
+        assert a != b and a.startswith("192.168.10.5") and cfg["leases"] == {cam["vmac"]: a, light["vmac"]: b}
         assert await answers(a, 443) == cam["vmac"] and await answers(b, 8080) == light["vmac"]
         assert "via 192.168.10.1 dev cam" in way(a) and "via 192.168.10.1 dev cam" in way(b)
         assert a not in lan.own() and "192.168.10.240" in lan.own()
@@ -202,4 +278,4 @@ async def main(folder):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1]))
+    asyncio.run((whole if "app" in sys.argv[2:] else main)(sys.argv[1]))

@@ -85,7 +85,7 @@ class Net:
 
     def _show(self, who, ifname, address):
         self.shown[who["vmac"]] = ifname, who["name"], address
-        if self.cfg.get("topology"):
+        if self.cfg["topology"]:
             self._tell(who["vmac"])
 
     def _tell(self, vmac, hold=lldp.HOLD):
@@ -102,12 +102,12 @@ class Net:
     async def announce(self):
         while True:
             await asyncio.sleep(lldp.EVERY)
-            if self.cfg.get("topology"):
+            if self.cfg["topology"]:
                 self.tell()
 
     async def down(self, who):
         if who["vmac"] in self.shown:
-            if self.cfg.get("topology"):
+            if self.cfg["topology"]:
                 self._tell(who["vmac"], 0)                    # the switch forgets it now
             del self.shown[who["vmac"]]
         lease = self.leases.pop(who["vmac"], None)

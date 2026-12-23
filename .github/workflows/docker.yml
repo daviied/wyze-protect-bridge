@@ -21,7 +21,6 @@ jobs:
           sudo apt-get update && sudo apt-get install -y ffmpeg netcat-openbsd udhcpc udhcpd
           pip install -r requirements.txt -r requirements-ai.txt pytest && pip install --no-deps -r requirements-bridge.txt
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
-          sudo env PATH=$PATH timeout 100 python -m pytest -q tests/test_net.py
           curl -fsSLo yolox_tiny.onnx https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx
           echo "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7  yolox_tiny.onnx" | sha256sum -c
           curl -fsSLo dog.jpg https://raw.githubusercontent.com/Megvii-BaseDetection/YOLOX/0.3.0/assets/dog.jpg
@@ -31,6 +30,7 @@ jobs:
           for n in obama obama2 biden; do curl -fsSLo faces/$n.jpg $F/$n.jpg; done
           docker create --name mtx bluenviron/mediamtx:1.15.0 && docker cp mtx:/mediamtx ./mediamtx-bin
           ./go2rtc/build.sh $PWD/go2rtc-bin
+          sudo env PATH=$PATH MEDIAMTX=$PWD/mediamtx-bin GO2RTC=$PWD/go2rtc-bin AI_MODEL=$PWD/yolox_tiny.onnx timeout 200 python -m pytest -q -rs tests/test_net.py
       - run: MEDIAMTX=$PWD/mediamtx-bin GO2RTC=$PWD/go2rtc-bin AI_MODEL=$PWD/yolox_tiny.onnx AI_PHOTO=$PWD/dog.jpg FACE_MODELS=$PWD/faces FACE_PHOTOS=$PWD/faces timeout 600 python -m pytest -q
   image:
     needs: test
