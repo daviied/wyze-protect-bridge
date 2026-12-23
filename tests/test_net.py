@@ -94,7 +94,7 @@ async def whole(folder):
     """Four cameras: typed address and DHCP, ONVIF and UniFi. Then a restart: all must come back."""
     import aiohttp
     router, log = Router(folder), open(os.path.join(folder, "app.log"), "w+")
-    env = {**os.environ, "DATA_DIR": os.path.join(folder, "data"), "PORT": "8480", "RTSP_PORT": "18554", "MEDIAMTX_API_PORT": "19997"}
+    env = {**os.environ, "DATA_DIR": os.path.join(folder, "data"), "PORT": "8480", "RTSP_PORT": "18654", "MEDIAMTX_API_PORT": "19897"}
     run = lambda: subprocess.Popen([sys.executable, "-m", "app.main"], env=env, stdout=log, stderr=log)
     app = None
     try:
