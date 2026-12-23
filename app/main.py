@@ -10,6 +10,7 @@ from .blink import Blink, BlinkError
 from .camera import TOLD, Camera
 from .detect import Worker
 from .faces import Faces
+from .zoom import MOST
 from .config import Config, check_password, clean_camera, clean_track, TRACK, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
 from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic
@@ -677,6 +678,12 @@ async def position(req):
     return web.json_response({"ok": True})
 
 
+@routes.post("/api/cameras/{id}/preset")
+async def preset(req):
+    running(req).preset(await req.json())
+    return web.json_response({"ok": True})
+
+
 @routes.post("/api/cameras/{id}/readopt")
 async def readopt(req):
     await req.app["m"].readopt(get_cam(req)["id"])
@@ -698,6 +705,10 @@ async def child_frame(req):
 @routes.post("/internal/{key}/ptz/{id}")
 async def child_ptz(req):
     cam, d = child(req), await req.json()
+    if "where" in d:
+        return web.json_response({"place": cam.here(), "zoom": round((cam.out.zoom.scale - 1) / (MOST - 1) * 100)})
+    if "spot" in d and cam.to_place(d.get("place")):
+        return web.json_response({"ok": True})
     if "spot" in d:
         cam.go_home() if d.get("home") else cam.go_to(int(d["spot"]))
         return web.json_response({"ok": True})

@@ -13,7 +13,7 @@ from .zoom import MOST, WHOLE
 log = logging.getLogger("camera")
 ROTATE = 50 * 60          # the Agora token is good for 60 minutes: change over before that
 BLINK_FIRST = 120          # Blink can need up to 2 minutes to start
-TRACK_PAUSE = 30         # seconds without tracking after the user moved the camera
+TRACK_PAUSE = 10         # seconds without tracking after the user moved the camera
 TRACK_WAIT = 3           # seconds between two motor moves: the video through the cloud is late
 TRACK_HOME = 30          # seconds without a person, then go to the first saved position
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
@@ -63,13 +63,19 @@ class Joins:
         return len(t) <= self.MOST
 
 
+SETTLE = 5               # seconds until the motor is at a saved position
+
+
 class Camera:
+    drive = place = None                                    # motor direction and its start time; the last preset
+    checked, blocked = 0, False                             # last AI check; Protect does not want people
+
     def __init__(self, cfg, c, wyze, rtsp, signal_url="", blink=None):
         self.cfg, self.c, self.wyze, self.rtsp, self.blink = cfg, c, wyze, rtsp, blink
         self.span = (0, 0)                                  # last live session
         self.signal_url, self.signals = signal_url, {}      # one-time WebRTC data for go2rtc
         self.path_no = self.path_fails = 0
-        self.found = (0, "")                                # last AI detection: time, type
+        self.found = (0, "", 0)                                # last AI detection: time, type
         self.walk_at, self.auto_at = 0, time.time()
         self.out = self.session = self.next = None
         self.motion_until = self.view_until = self.flag_until = self.cooldown = 0
@@ -163,12 +169,29 @@ class Camera:
             self.turn.cancel()
             self.turn = None
         if self.session and self.session.first:
+            self._count(action, params)
             if self.path == "local" and action != "stop-move-position":
                 self.turn = self.loop.create_task(self._hold(msg))
             else:
                 self._send_ptz(msg)
         elif wake and action != "stop-move-position":
             self.ptz_cmd = msg
+
+    def _count(self, action, params):
+        """The motor gives no position. Remember how long it turned after the last saved position."""
+        now, m = time.time(), self.c["motor"]
+        if self.drive:
+            d, start = self.drive
+            axis, sign = {"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}[d]
+            turned = list(m["turned"])
+            turned[axis] = round(turned[axis] + sign * min(10 if self.path == "local" else 20, now - start), 2)
+            m = {**m, "turned": turned}
+        if action == "set-position":
+            m = {"base": [params["horizontal"], params["vertical"]], "turned": [0, 0]}
+        self.drive = (params["direction"], now) if action == "move-position" else None
+        if m != self.c["motor"]:
+            self.c["motor"] = m
+            self.cfg.save()
 
     async def _hold(self, msg):
         """On the local path, one command is one step. Repeat it until the user lets go, 10 s at most."""
@@ -242,6 +265,72 @@ class Camera:
         elif self.has_ptz:
             self.pulse = self.loop.create_task(self._pulse(x - .5, y - .5))
 
+    # ---- presets. Protect saves only some numbers. "pan" is the number of a place that is saved here.
+    def here(self):
+        z = self.out.zoom
+        place, places = {"view": [round(v, 4) for v in z.goal or z.at], **(self.c["motor"] if self.has_ptz else {})}, self.c["places"]
+        n = next((k for k, v in places.items() if v == place), None)
+        if n is None:
+            n = str(max(map(int, places), default=0) + 1)
+            self.c["places"] = {**places, n: place}
+            self.cfg.save()
+        return int(n)
+
+    def to_place(self, n):
+        """False = this place is not known."""
+        p = self.c["places"].get(str(n))
+        if not p:
+            return False
+        self.by_user()
+        self.place = n
+        if self.digital:
+            self.wake()
+            self.out.zoom.aim(*p["view"], rest=True)
+        if self.has_ptz and "turned" in p:
+            self.wake()
+            self.pulse = self.loop.create_task(self._turn_to(p))
+        return True
+
+    async def _turn_to(self, p, wake=True):
+        try:
+            for _ in range(80):                                # the camera can be asleep
+                if self.session and self.session.first:
+                    break
+                await asyncio.sleep(0.5)
+            else:
+                return
+            m = self.c["motor"]
+            if p["base"] and p != {**p, **m}:                  # start from the saved position, so errors do not add up
+                self.ptz("set-position", dict(zip(("horizontal", "vertical"), p["base"])), wake)
+                await asyncio.sleep(SETTLE)
+            elif not p["base"] and m["base"]:
+                log.warning("%s: this preset is older than the first saved position. Save the preset again.", self.c["name"])
+                return
+            for axis, names in enumerate((("left", "right"), ("up", "down"))):
+                d = p["turned"][axis] - self.c["motor"]["turned"][axis]
+                if abs(d) < 0.15:
+                    continue
+                # The place is from the view of the camera, the command from the view of the user (mirrored picture).
+                self.ptz("move-position", {"direction": self.out.look.direction(names[d > 0]), "step": 1000}, wake)
+                await asyncio.sleep(abs(d))
+                self.ptz("stop-move-position", {}, wake)
+        finally:
+            self.turning, self.pulse_end = "", time.time()
+
+    def preset(self, d):
+        """The presets in this app."""
+        items = list(self.c["presets"])
+        if "name" in d:
+            name = str(d["name"]).strip()[:30] or f"Preset {len(items) + 1}"
+            items = [p for p in items if p["name"] != name][:30] + [{"name": name, "place": self.here()}]
+        elif "delete" in d:
+            items.pop(int(d["delete"]))
+        elif not self.to_place(items[int(d["go"])]["place"]):
+            raise ValueError("This preset is not known")
+        if items != self.c["presets"]:
+            self.c["presets"] = items
+            self.cfg.save()
+
     def zoom_to(self, percent):
         self.by_user()
         if self.digital:
@@ -259,6 +348,10 @@ class Camera:
                 self.ptz("stop-move-position", {}, wake)
         finally:
             self.turning, self.pulse_end = "", time.time()
+
+    def see(self, boxes):
+        """AI results. The AI has its own thread."""
+        self.loop.call_soon_threadsafe(self.follow, boxes)
 
     def follow(self, boxes):
         """Keep a person in the picture. boxes: AI results, in the full picture."""
@@ -281,6 +374,7 @@ class Camera:
     def go_home(self):
         self.by_user()
         self.out.zoom.home()
+        self.place = None
         if self.spots:
             self.go_to(0)
 
@@ -355,7 +449,10 @@ class Camera:
         self.reason = self.want(now)
         if self.followed and now - self.followed > TRACK_HOME:
             self.followed, self.who = 0, None
-            if self.spots and self.path == "lake" and self.out.live:
+            p = self.c["places"].get(str(self.place))
+            if p and self.has_ptz and self.out.live:
+                self.pulse = self.loop.create_task(self._turn_to(p, False))
+            elif self.spots and self.path == "lake" and self.out.live:
                 self.go_to(0, False)
         if self.reason == "sleep":
             self.fails = self.retry_at = 0
@@ -488,6 +585,8 @@ class Camera:
 
     async def update(self, c):
         old, self.c = self.c, c
+        if c["track"]["on"] and not old["track"]["on"]:
+            self.manual = 0                                   # start immediately
         if self.source_changed(old):
             self.stop()
             self.path_no = self.path_fails = self.fails = self.retry_at = 0
@@ -529,4 +628,7 @@ class Camera:
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
                 "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(),
-                "found": self.found[1] if time.time() - self.found[0] < 3 else ""}
+                "found": self.found[1] if time.time() - self.found[0] < 3 else "",
+                "presets": [p["name"] for p in self.c["presets"]],
+                "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,
+                       "blocked": self.blocked, "follows": time.time() - self.followed < 2}}

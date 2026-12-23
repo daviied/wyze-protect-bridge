@@ -69,6 +69,15 @@ function badges(c) {
   return [el('span.tag.' + s.state, {}, WORD[s.state] + (WHY[s.reason] ? ' · ' + WHY[s.reason] : '')),
     s.motion && el('span.tag.motion', {}, 'Motion'), s.found && el('span.tag.motion', {}, FOUND[s.found])];
 }
+function aiText(c) {
+  const s = c.status, a = s && s.ai;
+  if (!a) return '';
+  if (c.protocol !== 'unifi') return 'Person detection and tracking need the UniFi AI connection.';
+  if (s.state !== 'live') return 'Detection waits: the camera is not live.';
+  return (a.runs ? 'Detection works.' : 'Detection waits for motion.') + (a.follows ? ' Follows a person now.' : '')
+    + (a.last ? ` Last: ${FOUND[a.last[0]]}${a.last[1] ? ` (${a.last[1]}%)` : ''}, ${a.last[2]} s ago.` : ' Nothing found yet.')
+    + (a.blocked ? ' Protect ignores people: turn on Person in the AI detections of this camera in Protect.' : '');
+}
 function info(c) {
   const s = c.status;
   return [c.net_error && el('p.err', {}, 'Network: ' + c.net_error), s && s.error && el('p.err', {}, s.error),
@@ -139,12 +148,19 @@ function cam() {
   full.title = 'Back to the full picture';
   const spots = el('div.row'), show = s => spots.replaceChildren(...(s?.spots || []).map((t, n) => btn(t, () => api(`cameras/${c.id}/position`, 'POST', {n}), '', 'The camera moves')));
   show(c.status);
+  const views = el('div'), ai = el('p.muted', {}, aiText(c)), send = body => api(`cameras/${c.id}/preset`, 'POST', body);
+  const list = s => { views.dataset.n = JSON.stringify(s?.presets || []); views.replaceChildren(...(s?.presets || []).map((t, n) => el('div.row', {}, btn(t, () => send({go: n}), '', 'The camera moves'),
+    btn('✕', async () => { if (confirm(`Delete the preset “${t}”?`)) { await send({delete: n}); await load(); list(S.cameras.find(x => x.id === c.id)?.status); } })))); };
+  list(c.status);
   main.append(btn('← Cameras', () => go('cams')), el('div.grid', {style: 'margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start'},
     el('div.card.cam', {}, img, el('h2', {}, c.name), b, i,
       c.status && (c.status.ptz || c.status.zoom) && el('div.ptz', {}, el('i'), P('up', '▲', 'Tilt up'), el('i'), P('left', '◀', 'Pan left'), el('i'), P('right', '▶', 'Pan right'),
         el('i'), P('down', '▼', 'Tilt down'), el('i')),
       c.status && c.status.zoom ? el('div.ptz', {}, P('out', '−', 'Zoom out'), full, P('in', '+', 'Zoom in')) : '',
-      spots,
+      spots, views,
+      c.status && (c.status.ptz || c.status.zoom) ? btn('Save this view as a preset', async () => { const name = prompt('Name of the preset'); if (name === null) return;
+        await send({name}); await load(); list(S.cameras.find(x => x.id === c.id)?.status); }) : '',
+      ai,
       c.status && el('div.row', {}, btn('Go live', () => api(`cameras/${c.id}/wake`, 'POST'), 'pri', 'Waking the camera'),
         btn('Sleep', () => api(`cameras/${c.id}/sleep`, 'POST'), '', 'Back to the set mode'),
         c.light && btn('Light on (1 min)', () => api(`cameras/${c.id}/light`, 'POST', {seconds: 60}), '', 'Light on'),
@@ -156,7 +172,8 @@ function cam() {
     n.onload = () => { img.src = n.src; busy = false; }; n.onerror = () => busy = false; n.src = shot(c).src; });
   every(2500, async () => { await load(); const n = S && S.cameras && S.cameras.find(x => x.id === camId); if (!n || view !== 'cam') return;
     b.replaceChildren(...badges(n).filter(Boolean)); i.replaceChildren(...info(n).filter(Boolean));
-    full.textContent = level(n.status);
+    full.textContent = level(n.status); ai.textContent = aiText(n);
+    if (JSON.stringify(n.status?.presets || []) !== views.dataset.n) list(n.status);
     if ((n.status?.spots || []).length !== spots.children.length) show(n.status); });
 
   function real() {
@@ -209,6 +226,7 @@ function cam() {
       e.ai_source === 'wyze' ? el('p.muted', {}, 'Turn on AI detection for this camera in the Wyze app. Some cameras need a Wyze plan. The result comes some seconds late through the Wyze cloud, with no box and no exact zone.') : '',
       pick('Checks per second', e.ai_rate, [[1, '1 (least CPU)'], [2, '2'], [3, '3 (normal)'], [5, '5 (most CPU)']], set('ai_rate', 1)),
       pick('AI model', e.ai_model, [['tiny', 'Normal: finds more'], ['nano', 'Small: less CPU, misses more']], set('ai_model')),
+      check('Also find small, far persons (2 times the CPU)', e.ai_far, ev => e.ai_far = ev.target.checked),
       field('Lowest AI score (%)', {type: 'number', min: 20, max: 95, value: e.ai_confidence, oninput: set('ai_confidence', 1)}, 'A higher score gives fewer false alerts.'),
       c.unifi ? btn('Adopt again', () => api(`cameras/${c.id}/readopt`, 'POST'), '', 'The camera waits for Protect') : '');
     f.append(el('h3', {}, 'When to send live video'), pick('Mode', e.mode, MODES, stay('mode')));
@@ -246,7 +264,7 @@ function cam() {
       e.protocol !== 'unifi' ? '' : el('h3', {}, 'Follow a person'),
       e.protocol !== 'unifi' ? '' : check('Follow a person', e.track.on, ev => e.track.on = ev.target.checked),
       e.protocol !== 'unifi' ? '' : check('Also zoom in', e.track.zoom, ev => e.track.zoom = ev.target.checked),
-      e.protocol !== 'unifi' ? '' : el('p.muted', {}, 'This server must find people (see “Who finds them”). A camera with no pan/tilt also needs the digital zoom. You can also use the tracking button in Protect. The last change is used. If you move the camera, tracking stops for 30 s.' + (c.status?.ptz ? ' With a motor, first save a home position in the Wyze app.' : '')),
+      e.protocol !== 'unifi' ? '' : el('p.muted', {}, 'While this is on, this server looks for people all the time (more CPU). A camera with no pan/tilt also needs the digital zoom. You can also use the tracking button in Protect. The last change is used. If you move the camera, tracking stops for 10 s.' + (c.status?.ptz ? ' With a motor, first save a home position in the Wyze app.' : '')),
       c.status?.ptz ? field('Motor: seconds to turn by one picture width', {type: 'number', min: 1, max: 30, value: e.pan_time, oninput: set('pan_time', 1)}, 'If a click moves the camera too far, use a lower number.') : '',
       el('h3', {}, 'Text on the video'), el('div.two', {}, [['name', 'Name'], ['date', 'Date and time'], ['logo', 'Logo'], ['stats', 'Stats']].map(([k, t]) => check(t, e.osd[k], ev => e.osd[k] = ev.target.checked))),
       pick('Position', e.osd.place, PLACES, ev => e.osd.place = ev.target.value),

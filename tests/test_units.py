@@ -315,6 +315,84 @@ def test_motion_zones():
     assert run({"2": (right, 100)}) == set() and run({"1": (left, 0)}) == set()
 
 
+def test_far():
+    """The enlarged part, and what Protect ignores."""
+    from app.detect import Tracker, blocked, join, part
+    box = lambda x, y, w, h, c=.6, t="person": {"type": t, "confidence": c, "coord": [x, y, w, h]}
+    assert part(1920, 1080, 0) == (0, 0, 1080, 1080) and part(1920, 1080, 1) == (840, 0, 1080, 1080)
+    x, y, w, h = part(1920, 1080, 0, [900, 500, 30, 100])
+    assert w == h == 432 and x <= 1728 and x + w <= 1920 and y <= 540 and y + h >= 648
+    assert part(1920, 1080, 3, [900, 500, 30, 100])[2] == 1080 and part(1920, 1080, 0, [0, 0, 300, 900])[2] == 1080
+    assert {part(1920, 1080, n, [900, 500, 30, 100])[0] for n in (3, 7)} == {0, 840}              # still look at both sides
+    got = join([box(100, 100, 50, 200, .4)], [box(102, 100, 50, 190, .8), box(700, 400, 20, 80), box(100, 100, 50, 200, .5, "vehicle")])
+    assert [(b["type"], b["confidence"]) for b in got] == [("person", .8), ("person", .6), ("vehicle", .5)]
+    t = Tracker()
+    assert not t.update([box(1, 1, 50, 200, .35)], 0, .5) and not t.tracks
+    t.update([box(1, 1, 50, 200, .6)], 1, .5)
+    assert t.update([box(5, 1, 50, 200, .35)], 2, .5)                              # a known person can have a lower score
+    conf = lambda on, *types: {"ChangeSmartDetectSettings": {"enableSmartDetect": on, "zones": {str(i): {"objectTypes": v} for i, v in enumerate(types)}}}
+    assert blocked(conf([])) and blocked(conf(["person"], ["vehicle"])) and not blocked(conf(["person"], ["vehicle"], ["person"]))
+    assert not blocked({}) and not blocked(conf(["person"]))
+
+
+def test_presets(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as N
+    from app import camera
+    from app.zoom import Zoom
+    monkeypatch.setattr(camera, "SETTLE", .05)
+
+    async def run():
+        sent, cam = [], object.__new__(camera.Camera)
+        cam.loop, cam.turning, cam.pulse, cam.view_until, cam.turn = asyncio.get_running_loop(), None, None, 0, None
+        cam.manual = cam.followed = cam.pulse_end = cam.path_no = 0
+        cam.who, cam.cfg, cam.session = None, N(save=lambda: None), N(first=1)
+        look = N(direction=lambda d: {"left": "right", "right": "left"}.get(d, d))                   # mirrored picture
+        cam.out = N(zoom=Zoom(640, 360), live=True, look=look)
+        cam.c = clean_camera({**CAMERA, "kind": "wyze", "model": "ME_WCO3", "mac": "x"}, {})
+        cam.spots = [{"name": "Gate", "horizontal": 120.0, "vertical": 20.0}]
+        cam._send_ptz = lambda m: sent.append((m["action"].split("::")[1], m["params"].get("direction") or m["params"].get("horizontal")))
+        assert cam.has_ptz and cam.path == "lake"
+        cam.go_to(0)
+        gate = cam.here()
+        cam.move("left", -1, 0, 0)
+        await asyncio.sleep(.4)
+        cam.move(None, 0, 0, 0)
+        cam.zoom_to(50)
+        door = cam.here()
+        assert door != gate and cam.here() == door and len(cam.c["places"]) == 2
+        assert not CAMERA["places"] and cam.c["motor"]["base"] == [120.0, 20.0] and .35 < cam.c["motor"]["turned"][0] < .6
+        cam.move("up", 0, 1, 0)
+        await asyncio.sleep(.2)
+        cam.move(None, 0, 0, 0)
+        sent.clear()
+        assert cam.to_place(door)
+        await cam.pulse                                                            # first the saved position, then the same turn as before
+        assert sent == [("set-position", 120.0), ("move-position", "right"), ("stop-move-position", None)]
+        assert abs(cam.c["motor"]["turned"][0] - cam.c["places"][str(door)]["turned"][0]) < .05 and cam.out.zoom.goal[0] == 2.5
+        sent.clear()
+        cam.to_place(gate)
+        await cam.pulse
+        assert sent == [("set-position", 120.0)] and not cam.to_place(99)
+        cam.preset({"name": "Door"})
+        cam.preset({"go": 0})
+        with pytest.raises(ValueError):
+            cam.preset({"go": 0, "x": 1} if cam.c["places"].clear() else {"go": 0})
+        cam.preset({"delete": 0})
+        assert cam.c["presets"] == []
+        z = Zoom(640, 360, 5)                                                      # a preset stays, also after a person
+        z.aim(2, .5, .5, rest=True)
+        z._step(z.last + 9)
+        z._step(z.last + 60)
+        assert z.at == (2, .5, .5)
+        z.aim(3, .2, .5, True)
+        z._step(z.last + 9)
+        for _ in range(9):
+            z._step(z.last + 1)
+        assert z.at == (2, .5, .5)
+    asyncio.run(run())
+
+
 def test_zone_state():
     from types import SimpleNamespace as N
     from app.camera import Camera
@@ -436,11 +514,11 @@ def test_ai_source():
     try:
         w = detect.Worker.__new__(detect.Worker)
         w.models, w.error = {"tiny": lambda *a: runs.append(1) or []}, ""
-        cam = N(follow=lambda b: None, flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(zoom=N(box=lambda b: b), full=b"x", t=time.time(), live=True, w=2, h=2, source=None),
-                c={"ai_types": ["person", "vehicle"], "ai_source": "motion", "ai_rate": 5, "ai_model": "tiny", "ai_confidence": 50})
+        cam = N(see=lambda b: None, who=None, flag=False, zones=None, told={}, found=None, active_zones=lambda: [], out=N(zoom=N(box=lambda b: b), full=b"x", t=time.time(), live=True, w=2, h=2, source=None),
+                c={"track": {"on": False}, "ai_far": False, "ai_types": ["person", "vehicle"], "ai_source": "motion", "ai_rate": 5, "ai_model": "tiny", "ai_confidence": 50})
 
         def one():
-            w._one(cam, 1, [detect.Tracker(), 0, 0, [], time.time() + 99])
+            w._one(cam, 1, [detect.Tracker(), 0, 0, [], time.time() + 99, 0])
         one()
         assert not runs
         cam.flag = True
@@ -453,6 +531,11 @@ def test_ai_source():
         cam.told = {"vehicle": time.time() + 9, "animal": time.time() + 9}
         one()
         assert [b["type"] for b in sent[0]] == ["vehicle"] and runs == [1]
+        cam.c["track"] = {"on": True}                                              # tracking needs positions: use the model here in each case
+        one()
+        cam.c["ai_source"], cam.flag, cam.c["ai_types"] = "motion", False, []
+        one()
+        assert runs == [1] * 3
     finally:
         detect.post = old
 
@@ -468,7 +551,7 @@ def test_local_ptz():
 
     async def run():
         cam = Camera.__new__(Camera)
-        cam.c = {"kind": "wyze", "model": "HL_PAN3", "path": "auto"}
+        cam.c, cam.cfg = {**CAMERA, "kind": "wyze", "model": "HL_PAN3", "path": "auto"}, N(save=lambda: None)
         cam.path_no, cam.turn, cam.session, cam.loop = 0, None, ses, asyncio.get_running_loop()
         cam.out = N(look=N(direction=lambda d: d), motion=N(mute=0))
         cam.view_until, cam.c["view_time"] = 0, 60

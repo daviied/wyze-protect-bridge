@@ -66,8 +66,9 @@ class BridgeCam(RTSPCam):
         self.http = self.http or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5))
         try:
             async with self.http.post(url, json=body) as r:
-                if r.status != 200:
-                    self.logger.warning("The app refused %s", sorted(body))
+                if r.status == 200:
+                    return await r.json()
+                self.logger.warning("The app refused %s", sorted(body))
         except (aiohttp.ClientError, TimeoutError) as e:
             self.logger.warning("The app did not answer: %s", type(e).__name__)
 
@@ -137,12 +138,17 @@ class BridgeCam(RTSPCam):
         if self.args.light_url:
             await self._tell(self.args.light_url, {"seconds": duration_s or 30})
 
+    places = {}
+
     async def ptz_preset(self, payload):
-        item = payload.get("item") or (payload.get("items") or [{}])[0] or {}
+        """Protect first sends the numbers of the preset, then "go"."""
+        items = [i for i in (payload.get("items") or [payload.get("item")]) if isinstance(i, dict)]
+        self.places = {**self.places, **{i["index"]: i.get("pan") for i in items if "index" in i}}
+        item = (items or [{}])[0]
         n = payload.get("index", item.get("index"))
         if payload.get("function") == "Home" or (str(payload.get("action", "")).lower() == "go" and isinstance(n, int)):
             home = payload.get("function") == "Home" or n < 0                      # -1 = Home in Protect
-            await self._tell(self.args.control_url, {"spot": 0 if home else n, "home": home})
+            await self._tell(self.args.control_url, {"spot": 0 if home else n, "home": home, "place": self.places.get(-1 if home else n)})
 
     talk = None
 
@@ -165,8 +171,9 @@ class BridgeCam(RTSPCam):
     async def ptz_position(self):
         if not self.args.ptz:
             return None
-        zero = {"pan": 0, "tilt": 0, "zoom": 0}             # Wyze gives no position
-        return {"inDegree": True, "inSteps": True, "degrees": dict(zero), "steps": {**zero, "focus": 0}}
+        d = await self._tell(self.args.control_url, {"where": 1}) or {}
+        at = {"pan": d.get("place", 0), "tilt": 0, "zoom": d.get("zoom", 0)}     # "pan" = the number of the place in the app
+        return {"inDegree": True, "inSteps": True, "degrees": dict(at), "steps": {**at, "focus": 0}}
 
     async def _close_camera_controls(self):
         if self.http:

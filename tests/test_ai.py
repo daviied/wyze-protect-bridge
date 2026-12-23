@@ -111,7 +111,7 @@ def test_protect(tmp_path, monkeypatch):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=x", "-keyout", pem, "-out", pem + "2"], check=True, capture_output=True)
     ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     ctx.load_cert_chain(pem + "2", pem)
-    asyncio.run(asyncio.wait_for(flow(main, Config(str(tmp_path / "config.json")), ctx, tmp_path), 150))
+    asyncio.run(asyncio.wait_for(flow(main, Config(str(tmp_path / "config.json")), ctx, tmp_path), 200))
 
 
 async def flow(main, cfg, ctx, tmp):
@@ -223,6 +223,33 @@ async def flow(main, cfg, ctx, tmp):
             async def wheel():
                 return vc.out.zoom.scale == 2.5
             await until(wheel, 5, "wheel")
+
+            # presets as Protect uses them: it asks for the position and saves the numbers, then sends them back with "go"
+            async def where():
+                n = len(con.msgs)
+                await con.send("GetCurrentPosition", {"inDegree": True, "inSteps": True})
+
+                async def answer():
+                    return [m["payload"]["steps"] for m in con.msgs[n:] if m["functionName"] == "GetCurrentPosition"]
+                return (await until(answer, 5, "position"))[0]
+            at, x = await where(), vc.session.x
+            assert at["pan"] > 0 and at["zoom"] == 50 and (await where()) == at                 # the same place has the same number
+            await con.send("Zoom", {"action": "direct", "position": 0, "speed": 1000}, False)
+            await con.send("ContinuousMove", {"x": 750, "y": 0, "z": 0}, False)
+            await asyncio.sleep(1)
+            await con.send("ContinuousMove", {"x": 0, "y": 0, "z": 0}, False)
+
+            async def away():
+                return vc.session.x > x and vc.session.v == (0, 0) and vc.out.zoom.scale == 1
+            await until(away, 5, "away from the preset")
+            far = vc.session.x
+            await con.send("Preset", {"action": "config", "items": [{"index": 3, "name": "Gate", "pan": at["pan"], "tilt": 0, "zoom": 50, "focus": 0}]})
+            await con.send("Preset", {"action": "go", "index": 3, "speed": 1000, "notifyCommandStatus": {}}, False)
+
+            async def there():
+                return vc.out.zoom.scale == 2.5 and vc.pulse.done() and vc.session.v == (0, 0)
+            await until(there, 8, "preset")
+            assert abs(vc.session.x - x) < 0.25 * (far - x)
 
             # tracking from Protect. A second connection with the same values does not replace a change made in the app.
             follow = {"zones": {}, "enablePTZAutoTracking": {"objectTypes": ["person"], "allowZoom": True, "presetName": "Home"}}
@@ -434,9 +461,9 @@ def test_worker(monkeypatch):
     a = np.frombuffer(raw, np.uint8)
     n = 960 * 360
     out = N(zoom=N(box=lambda b: [1, 2, 3, 4]), full=None, t=0, live=True, w=960, h=360, source=None)
-    cam = N(follow=lambda b: None, out=out, c={"ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny", "ai_source": "always"}, active_zones=lambda: [], found=(0, ""))
+    cam = N(see=lambda b: None, who=None, out=out, c={"track": {"on": False}, "ai_far": True, "ai_confidence": 40, "ai_types": ["animal"], "ai_rate": 1, "ai_model": "tiny", "ai_source": "always"}, active_zones=lambda: [], found=(0, ""))
     w = N(models={}, error="")
-    st = [Tracker(), 0, 0, [], time.time() + 99]
+    st = [Tracker(), 0, 0, [], time.time() + 99, 0]
     for i in range(5):                                        # the whole picture moves to the right
         planes = [np.roll(p, s, 1) for p, s in ((a[:n].reshape(360, 960), 80 * i), (a[n:n * 5 // 4].reshape(180, 480), 40 * i),
                                                 (a[n * 5 // 4:].reshape(180, 480), 40 * i))]

@@ -176,11 +176,22 @@ The server cuts out a part of the picture and enlarges it, 4 times at most. This
   picture in this app (click only). On a camera with no motor, a click zooms in 2 times at that point. The buttons show only for PTZ models.
 - **Follow a person:** turn it on with the tracking button in Protect, or in the camera settings. The zoomed picture follows the person. A motor turns
   only when the person is near the edge of the full picture. After 8 seconds with no person, the full picture comes back. After 30 seconds, a camera
-  with a motor goes to its first saved position.
-- Tracking needs **This server** in *Who finds them* and the type *People*. It works only while the camera is live, and it also changes the recordings.
+  with a motor goes to the last preset, or to its first saved position.
+- While tracking is on, this server looks for people all the time, whatever you set in *Who finds them*. It works only while the camera is live, and it
+  also changes the recordings.
+- The camera page shows if detection works, what it found last, and if Protect ignores people.
 - The motor of a cloud camera reacts late, so a fast person can leave the picture. The motor gives no position: set **seconds to turn by one picture
   width** if a click moves it too far or not far enough.
-- If you move the camera, tracking stops for 30 seconds.
+- If you move the camera, tracking stops for 10 seconds. Protect then also turns its own tracking button off.
+
+## Presets
+
+- **In Protect:** open the presets of the camera in live view. Move the camera, then add a preset. **Home** is also a preset.
+- **In this app:** push **Save this view as a preset** on the camera page. The two lists are separate.
+- A preset saves the digital zoom exactly. The view stays until you move it. After tracking, the camera goes back to the last preset.
+- The motor of a Wyze camera gives no position. The app goes to the last saved position of the Wyze app, then turns for the same time as before. So first
+  save one position in the Wyze app and push its button here, then save presets. With no saved position, small errors add up.
+- If you move the camera with the Wyze app, the app here does not know it. Push the button of a saved position before you save a preset.
 
 ## Picture settings
 

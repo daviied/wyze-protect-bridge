@@ -18,6 +18,7 @@ class Zoom:
     def home(self):
         self.at, self.speed, self.until = (1.0, 0.5, 0.5), (0, 0, 0), 0       # at: zoom, center x, center y
         self.goal, self.follow = None, False                 # move smoothly to this place
+        self.rest = self.at                                  # the view of the last preset, or the full picture
         self.last = self.used = time.time()
 
     def move(self, x, y, z):
@@ -29,12 +30,14 @@ class Zoom:
         if any(v):
             self.goal = None
 
-    def aim(self, z, cx, cy, follow=False):
+    def aim(self, z, cx, cy, follow=False, rest=False):
         """Move smoothly, so that this point is in the center."""
         self._step(time.time())
         z = max(1, min(MOST, z))
         half = 0.5 / z
         self.goal, self.follow, self.speed = (z, max(half, min(1 - half, cx)), max(half, min(1 - half, cy))), follow, (0, 0, 0)
+        if rest:
+            self.rest = self.goal
         self.used = time.time()
 
     def point(self, x, y):
@@ -55,13 +58,13 @@ class Zoom:
                 self.speed = (0, 0, 0)
         elif self.goal:
             if self.follow and now - self.used > LOST:
-                self.goal, self.follow = (1, .5, .5), False
+                self.goal, self.follow = self.rest, False
             k = 1 - math.exp(-max(0, now - start) / (0.7 if self.follow else 0.25))
             z, cx, cy = (a + (b - a) * k for a, b in zip(self.at, self.goal))
             if not self.follow and max(abs(a - b) for a, b in zip((z, cx, cy), self.goal)) < 0.005:
                 (z, cx, cy), self.goal = self.goal, None
         elif self.back and now - self.used > self.back:
-            z = 1
+            z, cx, cy = self.rest
         if z < 1.02 and self.speed[2] <= 0 and not self.goal:
             z = 1.0
         half = 0.5 / z
