@@ -4,7 +4,7 @@ Each one has its own MAC address, so the router sees it as a device of its own. 
 """
 import asyncio, logging, os, re
 
-from . import lan
+from . import lan, lldp
 
 log = logging.getLogger("net")
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dhcp.sh")
@@ -59,13 +59,15 @@ class Lease:
 
 class Net:
     def __init__(self, cfg, gateway=""):
-        self.cfg, self.gateway, self.leases = cfg, gateway, {}
+        self.cfg, self.gateway, self.leases, self.shown = cfg, gateway, {}, {}      # shown: MAC -> interface, name, address
 
     async def up(self, who, ip, changed):
         """who: vmac and name. Returns the address and the network interface."""
         await self.down(who)
         if ip:
-            return ip, await asyncio.to_thread(lan.up, {**who, "ip": ip}, self.gateway)
+            ifname = await asyncio.to_thread(lan.up, {**who, "ip": ip}, self.gateway)
+            self._show(who, ifname, ip)
+            return ip, ifname
         ifname = await asyncio.to_thread(lan.make, who)
         lease = self.leases[who["vmac"]] = Lease(ifname, who["name"], self.cfg["leases"].get(who["vmac"], ""), changed)
         try:
@@ -78,9 +80,36 @@ class Net:
             self.cfg["leases"][who["vmac"]] = lease.ip
             self.cfg.save()
         log.info("%s: address %s from the router", who["name"], lease.ip)
+        self._show(who, ifname, lease.ip)
         return lease.ip, ifname
 
+    def _show(self, who, ifname, address):
+        self.shown[who["vmac"]] = ifname, who["name"], address
+        if self.cfg.get("topology"):
+            self._tell(who["vmac"])
+
+    def _tell(self, vmac, hold=lldp.HOLD):
+        ifname, name, address = self.shown[vmac]
+        try:
+            lldp.send(ifname, vmac, name, address, hold)
+        except OSError as e:                                  # only the topology view needs this
+            log.debug("%s: LLDP: %s", name, e)
+
+    def tell(self, hold=lldp.HOLD):
+        for vmac in list(self.shown):
+            self._tell(vmac, hold)
+
+    async def announce(self):
+        while True:
+            await asyncio.sleep(lldp.EVERY)
+            if self.cfg.get("topology"):
+                self.tell()
+
     async def down(self, who):
+        if who["vmac"] in self.shown:
+            if self.cfg.get("topology"):
+                self._tell(who["vmac"], 0)                    # the switch forgets it now
+            del self.shown[who["vmac"]]
         lease = self.leases.pop(who["vmac"], None)
         if lease:
             await lease.stop()

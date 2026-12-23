@@ -376,6 +376,10 @@ function settings() {
     check('Use the Intel graphics chip for the video', s.gpu, async ev => { await api('settings', 'PUT', {...s, gpu: ev.target.checked}); toast('Saved'); await load(); }),
     el('p' + (S.gpu.works || !s.gpu ? '.muted' : '.warn'), {}, S.gpu.text),
     el('p.muted', {}, 'It needs the lines “devices: /dev/dri” in the compose file. Blink video and the local Wyze path always use the CPU to decode.')));
+  if (!S.shared) g.append(el('div.card', {}, el('h2', {}, 'UniFi topology'),
+    check('Show the cameras below the server (LLDP)', s.topology, async ev => { await api('settings', 'PUT', {...s, topology: ev.target.checked}); toast('Saved'); await load(); }),
+    el('p.muted', {}, 'Also install LLDP (lldpd) on the server, one time. The README gives the commands. The view can take some minutes to change.'),
+    el('p.muted', {}, 'Icons: UniFi selects them. To change one, open the device in UniFi Network and select its icon.')));
   main.append(g);
 }
 

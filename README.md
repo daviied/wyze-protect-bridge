@@ -264,6 +264,20 @@ detection while live are local.
 Cameras on the **local** path send video on your LAN only. The app keeps their address and key, so video continues if the
 internet stops. Login and Wyze motion events use the cloud.
 
+## UniFi topology
+
+The cameras can show below the server in the topology view of UniFi Network. Install LLDP on the server one time, with the name of
+the network card from the compose file (`parent`), here `eno1`:
+
+```sh
+sudo apt install -y lldpd
+echo 'DAEMON_ARGS="-C eno1 -I eno1"' | sudo tee /etc/default/lldpd
+sudo systemctl restart lldpd
+```
+
+The app announces each camera, and each light with its own address, with LLDP. You can turn this off in **Settings**. UniFi decides how it draws
+the view, so this is not certain. UniFi also selects the icons: to change one, open the device in UniFi Network and select its icon.
+
 ## Settings
 
 | Variable | Default | Use |

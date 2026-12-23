@@ -426,7 +426,7 @@ async def state(req):
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
-        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"]}, "gpu": gpu.status(),
+        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"]}, "gpu": gpu.status(),
         "faces": cfg["faces"], "unifi_models": [[k, v[0].removeprefix("UVC ")] for k, v in MODELS.items()],
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
@@ -556,6 +556,9 @@ async def settings(req):
         import ipaddress
         nvr = str(ipaddress.IPv4Address(nvr))
     cfg.d.update(timezone=d["timezone"], latitude=lat, longitude=lon, nvr=nvr)
+    if "topology" in d:
+        cfg.d["topology"] = d["topology"] is True
+        req.app["m"].net.tell(*([] if cfg["topology"] else [0]))
     if "gpu" in d:
         cfg.d["gpu"] = gpu.enabled = d["gpu"] in (True, "on")
     cfg.save()
@@ -857,7 +860,7 @@ async def lifespan(app):
         if c["id"] not in wait:
             await m.apply(c)
     tasks.append(asyncio.create_task(rest()))
-    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_address, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
+    tasks += [asyncio.create_task(f()) for f in (m.tick, m.poll_address, m.net.announce, m.poll_events, m.poll_extras, m.poll_blink, m.watch_viewers)]
     yield
     for t in tasks:
         t.cancel()

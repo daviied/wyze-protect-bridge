@@ -13,6 +13,21 @@ def test_dhcp(tmp_path):
     assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout + r.stderr
 
 
+LISTEN = """
+import socket, struct
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88cc)); s.bind(("v1", 0)); print("ready", flush=True)
+while True:
+    d, t = s.recv(2000), {}
+    i = 14
+    while i < len(d):
+        h, = struct.unpack("!H", d[i:i + 2]); k, n = h >> 9, h & 511
+        if not k: break
+        t[k] = d[i + 2:i + 2 + n]; i += 2 + n
+    assert t[1][1:] == d[6:12]
+    print(d[6:12].hex(":"), int.from_bytes(t[3]), t.get(5, b"").decode(), sep="|", flush=True)
+"""
+
+
 def sh(*a, check=True):
     return subprocess.run(a, check=check, capture_output=True, text=True).stdout
 
@@ -80,7 +95,9 @@ async def main(folder):
         net.WAIT = 4
         class Cfg(dict):
             def save(self): self.saved = True
-        cfg, moves = Cfg(leases={}), []
+        cfg, moves = Cfg(leases={}, topology=True), []
+        ear = subprocess.Popen(router.cmd(sys.executable, "-c", LISTEN), stdout=subprocess.PIPE, text=True)
+        assert ear.stdout.readline() == "ready\n"
         n = net.Net(cfg)
         cam, light = {"vmac": "02:00:00:00:00:11", "name": "Yard"}, {"vmac": "02:00:00:00:00:22", "name": "Yard light"}
 
@@ -98,6 +115,11 @@ async def main(folder):
         assert a != b and a.startswith("192.168.10.5") and cfg["leases"] == {cam["vmac"]: a, light["vmac"]: b} and cfg.saved
         assert await answers(a, 443) == cam["vmac"] and await answers(b, 8080) == light["vmac"]
         assert a not in lan.own() and "192.168.10.240" in lan.own()
+        heard = [ear.stdout.readline().strip().split("|") for _ in range(2)]               # the switch gets the LLDP frame of each one
+        assert [h[:3] for h in heard] == [[cam["vmac"], "120", "Yard"], [light["vmac"], "120", "Yard light"]], heard
+        n._tell(cam["vmac"], 0)
+        assert ear.stdout.readline().split("|")[:2] == [cam["vmac"], "0"]
+        ear.terminate()
         print("two devices, two MACs: ok")
 
         await n.down(cam)                                                        # the same address again, also from a server that forgot
