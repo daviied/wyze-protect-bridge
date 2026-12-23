@@ -62,8 +62,11 @@ def test(dev):
                 why = "the video of the chip is not correct"
                 continue
             d = _run([*decoder(dev), "-f", "h264", "-i", "-", *to], r.stdout)
-            # ffmpeg writes an error if it must go back to the CPU.
-            return {"dev": dev, "mode": mode, "decode": _good(d.stdout, want) and not d.stderr.strip(), "text": ""}
+            # ffmpeg writes an error if it must go back to the CPU. A message from libva is normal: it tries the drivers one after the other.
+            errors = [x for x in d.stderr.decode(errors="replace").splitlines() if x.strip() and "libva" not in x]
+            if errors:
+                log.warning("the graphics chip does not decode: %s", errors[0][:200])
+            return {"dev": dev, "mode": mode, "decode": _good(d.stdout, want) and not errors, "text": ""}
         except subprocess.TimeoutExpired:
             return {"text": "The graphics chip did not answer in time."}
         except OSError as e:

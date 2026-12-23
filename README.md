@@ -181,8 +181,8 @@ The chip can do the encoding, the smaller second stream, and the decoding of the
 3. **Settings → Graphics chip** in the app shows if it works.
 
 At the start, the app encodes a short test video on the chip and checks each picture. If something is wrong, or if the chip stops later, the CPU does the
-work. The image has the drivers for amd64 only. AI, Blink decoding, the local Wyze path, zoom and picture settings stay on the CPU. This was not yet
-tested with a real chip.
+work. The image has the drivers for amd64 only. AI, Blink decoding, the local Wyze path, zoom and picture settings stay on the CPU. The
+encoder was used with one real chip (Haswell, 2013). Haswell cannot decode H.265, so the CPU does that.
 
 ### Without the chip
 

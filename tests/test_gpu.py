@@ -13,6 +13,11 @@ a, out, bad = sys.argv[1:], [], os.environ.get("BAD", "")
 open({log!r}, "a").write(" ".join(a) + "\\n")
 if "-vaapi_device" in a and (bad == "driver" or bad == "low" and "-low_power" in a):
     sys.exit("Failed to initialise VAAPI connection: -1")
+if "-hwaccel" in a:
+    print("[AVHWDeviceContext @ 0x1] libva: /usr/lib/dri/iHD_drv_video.so init failed", file=sys.stderr)      # normal on an older chip
+    if bad == "decode":
+        print("[h264 @ 0x1] Failed setup for format vaapi: hwaccel initialisation returned error.", file=sys.stderr)
+    sys.stderr.flush()
 i = 0
 while i < len(a):
     if a[i] in ("-vaapi_device", "-hwaccel", "-hwaccel_device", "-low_power", "-rc_mode", "-async_depth"):
@@ -49,13 +54,13 @@ def test_checks(chip, monkeypatch):
     """Use the chip only if its video is correct."""
     got = gpu.chip()
     assert got["mode"] == gpu.MODES[0] and got["decode"] and gpu.status()["works"]
-    for bad, works in (("low", True), ("slices", False), ("green", False), ("driver", False)):
+    for bad, works in (("low", True), ("decode", True), ("slices", False), ("green", False), ("driver", False)):
         monkeypatch.setenv("BAD", bad)
         gpu.found = None
         assert bool(gpu.chip()) is works, bad
         assert gpu.status()["works"] is works
         if works:
-            assert gpu.found["mode"] == gpu.MODES[1]
+            assert gpu.found["mode"] == gpu.MODES[bad == "low"] and gpu.found["decode"] is (bad != "decode")
     monkeypatch.setenv("GPU_DEVICES", "/none*")
     gpu.found = None
     assert gpu.chip() is None and "Not found" in gpu.status()["text"]
