@@ -20,7 +20,7 @@ if "-hwaccel" in a:
     sys.stderr.flush()
 i = 0
 while i < len(a):
-    if a[i] in ("-vaapi_device", "-hwaccel", "-hwaccel_device", "-low_power", "-rc_mode", "-async_depth"):
+    if a[i] in ("-vaapi_device", "-hwaccel", "-hwaccel_device", "-low_power", "-rc_mode", "-async_depth", "-sei"):
         i += 2
         continue
     v = a[i].replace("format=nv12,hwupload", "format=yuv420p").replace("scale_vaapi=w=640:h=360", "scale=640:360")
@@ -53,6 +53,7 @@ def chip(tmp_path, monkeypatch):
 def test_checks(chip, monkeypatch):
     """Use the chip only if its video is correct."""
     got = gpu.chip()
+    assert "-sei 0" in chip.read_text()
     assert got["mode"] == gpu.MODES[0] and got["decode"] and gpu.status()["works"]
     for bad, works in (("low", True), ("decode", True), ("slices", False), ("green", False), ("driver", False)):
         monkeypatch.setenv("BAD", bad)

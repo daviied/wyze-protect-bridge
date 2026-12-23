@@ -18,6 +18,7 @@ fails = 0
 def encoder(mode, fps, rate):
     cbr = "CBR" in mode
     return ["-c:v", "h264_vaapi", *mode, "-profile:v", "main", "-g", str(fps), "-bf", "0", "-async_depth", "1",      # no delay
+            "-sei", "0",                                      # if not, it tells the player to collect 0.75 s of video before it starts
             "-b:v", f"{rate if cbr else rate * 4 // 5}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k"]
 
 
