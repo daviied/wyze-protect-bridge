@@ -56,7 +56,7 @@ Do not open the app to the internet without a VPN or an HTTPS proxy.
 
 ## Blink
 
-1. Log in at **Settings → Blink account**. Blink sends a code. Type it in the app. The app keeps a token, not the password.
+1. Log in at **Settings → Accounts**. Blink sends a code. Type it in the app. The app keeps a token, not the password.
 2. Add the cameras. They use the same modes as the Wyze cameras.
 
 - **Motion comes late.** Blink shows an event to other apps only after it saved the clip. The app looks for clips each 10
@@ -71,7 +71,7 @@ Do not open the app to the internet without a VPN or an HTTPS proxy.
 
 ## Test with no camera
 
-1. Select **Add virtual camera**. A Wyze account is not necessary.
+1. Select **Add camera**, then **Virtual camera**. A Wyze account is not necessary.
 2. Adopt it in Protect. It sleeps, wakes, turns, and sends motion as a real camera does.
 3. When you have the camera, open the virtual camera and use **Replace with a real camera**. The address stays the same, so
    Protect keeps the camera. If the new camera has no pan/tilt, adopt it again to remove the controls from Protect.
@@ -80,7 +80,7 @@ Do not open the app to the internet without a VPN or an HTTPS proxy.
 
 1. Update Protect to 7.1 or later. Older versions do not show motion from other cameras.
 2. Turn on third-party camera discovery in the Protect settings.
-3. Adopt each camera. Use the ONVIF user and password from the bridge **Settings** page.
+3. Adopt each camera. Use the ONVIF user and password from **Settings → UniFi Protect**.
 4. To test the motion flag, push **Test motion** in the bridge.
 
 If you change the resolution or frame rate, remove the camera from Protect and adopt it again.
@@ -90,7 +90,7 @@ If you change the resolution or frame rate, remove the camera from Protect and a
 Protect accepts only plain motion from third-party (ONVIF) cameras. With **UniFi camera: motion and AI**, Protect sees the camera as a
 UniFi camera with AI (see UniFi model below). The app finds the objects on the server and sends them to Protect.
 
-1. In **Settings**, type the IP address of the Protect console.
+1. In **Settings → UniFi Protect**, type the IP address of the Protect console.
 2. In the camera settings, set **Connection to Protect** to **UniFi camera: motion and AI**.
 3. If the camera is already in Protect, remove it there.
 4. When the app shows "Ready", adopt the camera in Protect.
@@ -191,7 +191,7 @@ The chip can do the encoding, the smaller second stream, and the decoding of the
        devices:
          - /dev/dri:/dev/dri
    ```
-3. **Settings → Graphics chip** in the app shows if it works.
+3. **Settings → Server** in the app shows if it works.
 
 At the start, the app encodes a short test video on the chip and checks each picture. If something is wrong, or if the chip stops later, the CPU does the
 work. The image has the drivers for amd64 only. AI, Blink decoding, the local Wyze path, zoom and picture settings stay on the CPU. The
@@ -267,7 +267,7 @@ internet stops. Login and Wyze motion events use the cloud.
 
 ## Updates
 
-**Settings → Updates** shows the version and tells you if there is a new one. To install it, run
+**Settings → Server** shows the version and tells you if there is a new one. To install it, run
 `sudo docker pull ghcr.io/daviied/wyze-protect-bridge:latest`, then install the same compose file again and keep the data. The app cannot do
 this itself: a container needs access to Docker for it, thus full control of the server.
 
@@ -282,7 +282,7 @@ echo 'DAEMON_ARGS="-C eno1 -I eno1"' | sudo tee /etc/default/lldpd
 sudo systemctl restart lldpd
 ```
 
-The app announces each camera, and each light with its own address, with LLDP. You can turn this off in **Settings**. UniFi decides how it draws
+The app announces each camera, and each light with its own address, with LLDP. You can turn this off in **Settings → UniFi Protect**. UniFi decides how it draws
 the view, so this is not certain. UniFi also selects the icons: to change one, open the device in UniFi Network and select its icon.
 
 ## Settings
