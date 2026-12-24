@@ -90,7 +90,7 @@ class Go2rtcSession(Decoded):
     """One go2rtc process for each session. Its only stream is this camera."""
 
     at, at_time = None, 0                        # position of the motor: vertical, horizontal
-    late, rate = 0, 0                            # more delay than at the start, in seconds; pictures per second
+    late, rate, real = 0, 0, -1                  # more delay than at the start, in seconds; pictures per second; full delay (-1 = not known)
 
     def begun(self):
         if self.source.startswith("wyze:"):
@@ -166,7 +166,7 @@ class Go2rtcSession(Decoded):
                 if line.startswith("ptz: at "):
                     self.at, self.at_time = tuple(map(int, line[8:].split())), time.time()
                 elif line.startswith("delay: "):
-                    self.late, self.rate = map(float, line[7:].split())
+                    self.late, self.rate, self.real = map(float, line[7:].split())
                     if self.late >= 1:
                         log.info("The video comes %.1f s later than at the start (%.0f pictures per second)", self.late, self.rate)
                 elif line.startswith("ptz: "):

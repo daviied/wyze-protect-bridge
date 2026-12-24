@@ -24,6 +24,7 @@ DEFAULTS = {
     "latitude": None,
     "longitude": None,
     "onvif": {"user": "protect", "password": ""},
+    "camera_net": "", "found": {},                     # network to search for Wyze cameras, and the address of each MAC
     "leases": {},                                     # last address from the router for each MAC
     "cameras": [],
 }

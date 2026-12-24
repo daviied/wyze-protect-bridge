@@ -1,6 +1,6 @@
 FROM bluenviron/mediamtx:1.15.0 AS mtx
 
-# go2rtc 1.11.0 with a small addition: pan/tilt for the Wyze cameras on the local path
+# go2rtc 1.11.0 with small additions for the Wyze cameras on the local path: pan/tilt, delay meter, search
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go2rtc
 ARG TARGETOS TARGETARCH
 RUN apk add --no-cache git

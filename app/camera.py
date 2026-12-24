@@ -76,8 +76,9 @@ class Camera:
     drive = place = None                                    # motor direction and its start time; the last preset
     checked, blocked = 0, False                             # last AI check; Protect does not want people
 
-    def __init__(self, cfg, c, wyze, rtsp, signal_url="", blink=None):
+    def __init__(self, cfg, c, wyze, rtsp, signal_url="", blink=None, finder=None):
         self.cfg, self.c, self.wyze, self.rtsp, self.blink = cfg, c, wyze, rtsp, blink
+        self.finder = finder
         self.span = (0, 0)                                  # last live session
         self.signal_url, self.signals = signal_url, {}      # one-time WebRTC data for go2rtc
         self.path_no = self.path_fails = 0
@@ -459,6 +460,10 @@ class Camera:
         except WyzeError:
             if not lan:
                 raise
+        if self.path_fails and self.finder:                     # the address can be wrong
+            await self.finder.lost(mac, lan)
+        if ip := self.cfg["found"].get(mac):
+            lan = {**(lan or {}), "ip": ip}
         if not (lan and lan["ip"] and lan["uid"] and lan["enr"]):
             raise WyzeError("Wyze gave no local address for this camera. Is it online?")
         if not lan["dtls"]:
@@ -711,7 +716,7 @@ class Camera:
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
                 "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(),
-                "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0)),
+                "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0)), "real": getattr(self.session, "real", -1),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
                 "presets": [p["name"] for p in self.c["presets"]],
                 "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,

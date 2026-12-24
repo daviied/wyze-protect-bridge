@@ -591,8 +591,8 @@ def test_local_ptz():
         cam.c["model"], cam.out.zoom, cam.out.live = "HL_PAN3", Zoom(640, 360), True
         cam.turning = cam.pulse = cam.who = None
         cam.c["zoom"] = "off"
-        ses._log(N(stdout=[b"ptz: at 90 200\n", b"delay: 2.5 14\n"]))
-        assert (ses.at, ses.late, ses.rate) == ((90, 200), 2.5, 14)
+        ses._log(N(stdout=[b"ptz: at 90 200\n", b"delay: 2.5 14 3.1\n"]))
+        assert (ses.at, ses.late, ses.rate, ses.real) == ((90, 200), 2.5, 14, 3.1)
         gate = cam.here()
         assert cam.c["places"][str(gate)]["at"] == [90, 200] == [*cam.motor_at()]
         cam.center(.9, .25)                                                          # right and up: exact, with no time

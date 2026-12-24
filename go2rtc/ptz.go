@@ -6,7 +6,8 @@ package wyze
 //	"<horizontal> <vertical>"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
 //	"go <vertical> <horizontal>"   move to this position
 //	"?"   tell the position
-// Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second>".
+// Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second> <seconds>":
+// how much later than at the start, and the full delay by the clock of the camera (-1 = not known).
 //
 // The commands K11000 to K11018 are known from docker-wyze-bridge. K11002 turns the motor of a Cam Pan v3 until it is at its
 // limit or gets a stop, so a stop must never wait behind another command, and it is sent more than one time.
@@ -172,9 +173,11 @@ type meter struct {
 	ts, no     uint32
 	n          int
 	late, best float64 // seconds
+	real       float64 // sum of the delays by the clock of the camera
+	from, to   uint64  // time stamps of the first and last picture
 }
 
-func (m *meter) add(now time.Time, ts, no uint32) (string, bool) {
+func (m *meter) add(now time.Time, ts, no uint32, stamp uint64) (string, bool) {
 	if m.last.IsZero() {
 		m.last, m.told, m.ts, m.no = now, now, ts, no
 		return "", false
@@ -187,8 +190,17 @@ func (m *meter) add(now time.Time, ts, no uint32) (string, bool) {
 	m.late += diff
 	m.best = math.Min(m.best+dt*0.0002, m.late) // two clocks never have the same speed
 	m.last, m.ts, m.no, m.n = now, ts, no, m.n+1
+	if m.n == 1 {
+		m.from, m.real = stamp, 0
+	}
+	m.to = stamp
+	m.real += float64(now.UnixMicro()-int64(stamp)) / 1e6
 	if s := now.Sub(m.told).Seconds(); s >= 10 {
-		text := fmt.Sprintf("delay: %.1f %.0f", m.late-m.best, float64(m.n)/s)
+		real := m.real / float64(m.n)
+		if real < -2 || real > 60 || m.to < m.from+5_000_000 { // the clock of the camera is wrong, or this is not a clock
+			real = -1
+		}
+		text := fmt.Sprintf("delay: %.1f %.0f %.1f", m.late-m.best, float64(m.n)/s, math.Max(real, -1))
 		m.told, m.n = now, 0
 		return text, true
 	}
@@ -199,7 +211,7 @@ func (m *meter) watch(p *tutk.Packet) {
 	if p.Channel == tutk.ChannelAudio {
 		return
 	}
-	if text, ok := m.add(time.Now(), p.Timestamp, p.FrameNo); ok {
+	if text, ok := m.add(time.Now(), p.Timestamp, p.FrameNo, tutk.VideoStamp.Load()); ok {
 		fmt.Println(text)
 	}
 }

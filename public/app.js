@@ -134,7 +134,7 @@ function facts(c) {
   const s = c.status;
   return [['Model', c.model_name], ['Protect', c.unifi ? (c.unifi === 'connected' ? 'Connected' + (c.unifi_now ? ` as ${c.unifi_now}` : '') : SHORT[c.unifi][0]) : 'Third-party camera (ONVIF)'],
     ['Address', c.address], c.lamp_state && ['Light', LAMP[c.lamp_state][0].toUpperCase() + LAMP[c.lamp_state].split('.')[0].slice(1) + (c.lamp_own && c.lamp_address ? ` (${c.lamp_address})` : '')],
-    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.late >= .5 ? `, ${s.late} s late` : '')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
+    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.real >= 0 ? `, ${s.real} s delay` : s.late >= .5 ? `, ${s.late} s late` : '')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
     .filter(x => x && x[1]).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]);
 }
 const accounts = () => S.account.ready || S.blink.ready;
@@ -409,6 +409,18 @@ function settings() {
     !S.shared && el('div.card', {}, sec('UniFi topology', '', check('Show the cameras below the server (LLDP)', s.topology, flip('topology'), 'Also install LLDP (lldpd) on the server, one time. The README gives the commands. The view can take some minutes to change.'),
       note('UniFi selects the icons. To change one, open the device in UniFi Network and select its icon.'))));
   }
+  function network() {
+    const out = el('div', {'aria-live': 'polite'});
+    return form(async ev => { ev.preventDefault(); const F = ev.target; out.replaceChildren(el('p.muted', {}, 'Searching. This can take 20 seconds…'));
+      let r; if (!await act(F.querySelector('.pri'), async () => { r = await api('scan', 'POST', all(F)); })) return out.replaceChildren();
+      const n = r.filter(c => c.address).length;
+      out.replaceChildren(note(!r.length ? 'Your Wyze account has no camera with local video.' : `Found ${n} of ${r.length} cameras.` + (n < r.length ? ' For the others, make sure that they are online and that your router lets this server connect to that network.' : ''), n && n === r.length ? 'ok' : 'warn'),
+        ...r.map(c => el('div.item', {}, el('div', {}, el('h3', {}, c.name), hint(`${c.model_name} · ${c.address || 'not found'}`)),
+          c.added ? el('span.tag.ok', {}, 'Added') : c.address && btn('Add', async () => { const x = await api('cameras', 'POST', {mac: c.mac}); await go('cam', x.id); }))));
+    }, 'Camera network', 'For Wyze cameras in another network, for example a security VLAN.', false,
+      field('Network', {name: 'camera_net', value: s.camera_net || '', placeholder: '192.168.20.0/24', autocapitalize: 'off', spellcheck: false}, 'For more than one, put a comma between them.'),
+      el('div.row', {}, el('button.pri', {}, 'Save and scan')), out);
+  }
   function server() {
     const lat = {name: 'latitude', value: s.latitude ?? '', inputMode: 'decimal'}, lon = {name: 'longitude', value: s.longitude ?? '', inputMode: 'decimal'}, u = S.update, tz = field('Time zone', {name: 'timezone', value: s.timezone, required: true});
     return wide(el('div.card', {}, el('section.sec', {}, el('header', {}, el('h2', {}, 'Updates'), u.checked > 0 && !u.error && el('span.tag.' + (u.new ? 'warn' : 'ok'), {}, u.new ? 'New version' : 'Up to date')),
@@ -417,6 +429,7 @@ function settings() {
       u.error && note(u.error, 'err'),
       u.new && [el('p.muted', {}, 'To install it, run this on the server. Then install the same compose file again in CasaOS and keep the data.'), el('code.block', {}, 'sudo docker pull ghcr.io/daviied/wyze-protect-bridge:latest')],
       el('div.row', {}, btn(['refresh', 'Check for updates'], async () => { const r = await api('update/check', 'POST'); await reload(); toast(r.new ? 'There is a new version' : 'The app is up to date'); })))),
+    network(),
     form(async ev => { ev.preventDefault(); const F = ev.target; if (await act(F.querySelector('.pri'), () => save(all(F)), 'Saved')) reload(); }, 'Time and place', 'The place is necessary only for sunrise and sunset.', false,
       tz, el('div.two', {}, field('Latitude', lat), field('Longitude', lon)),
       el('div.row', {}, el('button.pri', {}, 'Save'), btn('Use this device’s time zone', async () => { tz.querySelector('input').value = Intl.DateTimeFormat().resolvedOptions().timeZone; }))),

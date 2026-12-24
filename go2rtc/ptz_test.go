@@ -54,6 +54,7 @@ func TestK110StopIsNotLate(t *testing.T) {
 }
 
 func TestK110Meter(t *testing.T) {
+	before := 0.5
 	run := func(arrival func(i int) float64, drop func(i int) bool) string {
 		m, base, text := &meter{}, time.Now(), ""
 		var ts, no, last uint32
@@ -64,20 +65,20 @@ func TestK110Meter(t *testing.T) {
 			d := uint32(i) - last
 			last, no = uint32(i), uint32(i)
 			ts += d % 20 * 4500 // go2rtc does not count full seconds
-			if s, ok := m.add(base.Add(time.Duration(arrival(i)*1e9)), ts, no); ok {
+			if s, ok := m.add(base.Add(time.Duration(arrival(i)*1e9)), ts, no, uint64(base.UnixMicro())+uint64(i)*50_000-uint64(before*1e6)); ok {
 				text = s
 			}
 		}
 		return text
 	}
 	never := func(int) bool { return false }
-	if s := run(func(i int) float64 { return float64(i) / 20 }, never); s != "delay: 0.0 20" {
+	if s := run(func(i int) float64 { return float64(i) / 20 }, never); s != "delay: 0.0 20 0.5" {
 		t.Fatal("steady:", s)
 	}
 	if s := run(func(i int) float64 { return float64(i) / 20 * 1.1 }, never); s < "delay: 4.0" || s > "delay: 5.1" {
 		t.Fatal("slower and slower:", s)
 	}
-	if s := run(func(i int) float64 { return float64(i) / 20 }, func(i int) bool { return i > 300 && i < 380 }); s != "delay: 0.0 20" {
+	if s := run(func(i int) float64 { return float64(i) / 20 }, func(i int) bool { return i > 300 && i < 380 }); s != "delay: 0.0 20 0.5" {
 		t.Fatal("lost pictures:", s)
 	}
 	if s := run(func(i int) float64 { // stops for 3 s, then all pictures come 3 s late
@@ -85,7 +86,11 @@ func TestK110Meter(t *testing.T) {
 			return float64(i)/20 + 3
 		}
 		return float64(i) / 20
-	}, never); s != "delay: 3.0 20" {
+	}, never); s != "delay: 3.0 20 3.5" {
 		t.Fatal("late:", s)
+	}
+	before = 900 // a camera with a wrong clock
+	if s := run(func(i int) float64 { return float64(i) / 20 }, never); s != "delay: 0.0 20 -1.0" {
+		t.Fatal("clock:", s)
 	}
 }

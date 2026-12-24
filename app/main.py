@@ -7,6 +7,8 @@ from aiohttp import web
 
 from . import lan, models
 from .blink import Blink, BlinkError
+from . import find as finding
+from .find import Finder
 from .camera import TOLD, Camera
 from .detect import Worker
 from .faces import Faces
@@ -45,6 +47,7 @@ class Manager:
         gpu.enabled = cfg["gpu"]
         self.wyze = Wyze(cfg["wyze"])
         self.blink = Blink(cfg["blink"], cfg.save)
+        self.finder = Finder(cfg)
         self.blink_new = None                  # a login that waits for its code
         data = os.path.dirname(os.path.abspath(cfg.path))
         self.updates = Updates()
@@ -105,7 +108,7 @@ class Manager:
                 return await self._remove(cid)
             if not cam:
                 cam = self.cams[cid] = Camera(self.cfg, c, self.wyze, f"rtsp://bridge:{self.pub}@127.0.0.1:{RTSP}",
-                                             f"http://127.0.0.1:{PORT}/internal/signal", self.blink)
+                                             f"http://127.0.0.1:{PORT}/internal/signal", self.blink, self.finder)
             else:
                 await cam.update(c)
             dev = self.devs.get(cid)
@@ -428,7 +431,7 @@ async def state(req):
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
-        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"]}, "gpu": gpu.status(), "update": m.updates.status(),
+        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"], "camera_net": cfg["camera_net"]}, "gpu": gpu.status(), "update": m.updates.status(),
         "faces": cfg["faces"], "unifi_models": [[k, v[0].removeprefix("UVC ")] for k, v in MODELS.items()],
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 
@@ -558,6 +561,8 @@ async def settings(req):
         import ipaddress
         nvr = str(ipaddress.IPv4Address(nvr))
     cfg.d.update(timezone=d["timezone"], latitude=lat, longitude=lon, nvr=nvr)
+    if "camera_net" in d:
+        cfg.d["camera_net"] = finding.networks(d["camera_net"])
     if "topology" in d:
         cfg.d["topology"] = d["topology"] is True
         req.app["m"].net.tell(*([] if cfg["topology"] else [0]))
@@ -582,6 +587,25 @@ async def discover(req):
     have = {c["mac"] for c in req.app["cfg"]["cameras"]}
     return web.json_response([{**c, **models.info(c["model"], c["kind"]), "added": c["mac"] in have}
                               for c in await all_cameras(req.app["m"])])
+
+
+@routes.post("/api/scan")
+async def scan(req):
+    """Search for the Wyze cameras of the account in the network that the user typed."""
+    cfg, m = req.app["cfg"], req.app["m"]
+    cfg.d["camera_net"] = finding.networks((await req.json()).get("camera_net"))
+    cfg.save()
+    if not cfg["camera_net"]:
+        raise ValueError("Type a network. Example: 192.168.20.0/24")
+    if not m.wyze.ready:
+        raise WyzeError("Connect a Wyze account first")
+    cams = [c for c in await m.wyze.cameras() if finding.local(c["model"])]
+    got = await m.finder.search({c["mac"]: m.wyze.devices[c["mac"]] for c in cams})
+    have = {c["mac"]: c["id"] for c in cfg["cameras"]}
+    for c in cams:
+        if c["mac"] in got and (cam := m.cams.get(have.get(c["mac"]))) and not cam.out.live:
+            cam.retry_at = 0                                 # try the new address now
+    return web.json_response([{**c, **models.info(c["model"], "wyze"), "added": c["mac"] in have, "address": got.get(c["mac"], "")} for c in cams])
 
 
 async def all_cameras(m):

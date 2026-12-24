@@ -54,6 +54,15 @@ The camera also wakes when you open live view in Protect, use pan/tilt, or push 
 To install the app on a phone or laptop, open it through HTTPS (for example, a reverse proxy), then select "Install".
 Do not open the app to the internet without a VPN or an HTTPS proxy.
 
+## Cameras in another network (VLAN)
+
+1. In UniFi, allow this server (its own address, and the LAN address of the app) to connect to the security VLAN. Answers must come back also.
+2. In **Settings → Server → Camera network**, type the network, for example `192.168.20.0/24`. Push **Save and scan**.
+3. Push **Add** for each camera. The app uses the address that it found. If a camera stops, the app searches this network again.
+
+The scan finds only Wyze cameras of your account with the **Local** video path. It sends a small message to each address (UDP 32761 and
+46656). The most is 1024 addresses.
+
 ## Blink
 
 1. Log in at **Settings → Accounts**. Blink sends a code. Type it in the app. The app keeps a token, not the password.
@@ -255,7 +264,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt works in two ways. Solar Cam Pan and Cam Pan v4 use the commands of the Cam Pan v4. Cam Pan v1, v2, v3 and Pan Pro use the
   local commands from docker-wyze-bridge. Only simulated cameras were tested. The log shows `no position` if a camera does not tell its position.
-- If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay.
+- If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
+  from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
 - Each camera uses CPU all the time for its stream. For less load, use 720p and 10 frames per second.
 
 ## Can it work without the cloud?
