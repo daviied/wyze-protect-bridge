@@ -731,7 +731,10 @@ async def position(req):
 
 @routes.post("/api/cameras/{id}/preset")
 async def preset(req):
-    running(req).preset(await req.json())
+    d, cam = await req.json(), running(req)
+    if "name" in d:
+        await cam.locate()
+    cam.preset(d)
     return web.json_response({"ok": True})
 
 
@@ -763,6 +766,7 @@ async def child_frame(req):
 async def child_ptz(req):
     cam, d = child(req), await req.json()
     if "where" in d:
+        await cam.locate()
         return web.json_response({"place": cam.here(), "zoom": round((cam.out.zoom.scale - 1) / (MOST - 1) * 100)})
     if "spot" in d and cam.to_place(d.get("place")):
         return web.json_response({"ok": True})

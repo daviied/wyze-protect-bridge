@@ -11,7 +11,9 @@ from app.config import CAMERA, Config, clean_camera, virtual_mac
 from app.onvif import direction, duration
 from app.sources import clean_error
 from app.schedule import in_window, mode_live, sun_times
+from app import video
 from app.video import Motion
+from app.zoom import Zoom
 
 TZ = "America/Chicago"
 CFG = {"timezone": TZ, "latitude": 42.0, "longitude": -91.6}
@@ -540,6 +542,21 @@ def test_ai_source():
         detect.post = old
 
 
+def test_newest():
+    """A slow server skips pictures. It does not collect them."""
+    shown, n = [], iter(range(1, 41))
+
+    def read():
+        time.sleep(.01)
+        return next(n, None)
+
+    def show(f):
+        shown.append(f)
+        time.sleep(.05)
+    video.newest(read, show)
+    assert 5 < len(shown) < 14 and shown == sorted(shown) and shown[-1] == 40
+
+
 def test_local_ptz():
     import asyncio, io
     from types import SimpleNamespace as N
@@ -560,11 +577,43 @@ def test_local_ptz():
         await asyncio.sleep(0.7)
         cam.ptz("stop-move-position", {})
         await asyncio.sleep(0.6)
-        assert ses.rx.stdin.getvalue() == b"1 0\n1 0\n"                             # it repeats, and stops
+        assert ses.rx.stdin.getvalue() == b"1 0\n0 0\n"                             # a Pan v3 turns until it gets the stop
         cam.ptz("move-position", {"direction": "down"})
         await asyncio.sleep(0.1)
         cam.ptz("stop-move-position", {})
-        assert ses.rx.stdin.getvalue().endswith(b"1 0\n0 2\n")
+        assert ses.rx.stdin.getvalue().endswith(b"0 0\n0 2\n0 0\n")
+        cam.c["model"] = "HL_PAN2"                                                   # one command = one step
+        cam.ptz("move-position", {"direction": "right"})
+        await asyncio.sleep(0.7)
+        cam.ptz("stop-move-position", {})
+        assert ses.rx.stdin.getvalue().endswith(b"0 0\n2 0\n2 0\n0 0\n")
+
+        cam.c["model"], cam.out.zoom, cam.out.live = "HL_PAN3", Zoom(640, 360), True
+        cam.turning = cam.pulse = cam.who = None
+        cam.c["zoom"] = "off"
+        ses._log(N(stdout=[b"ptz: at 90 200\n", b"delay: 2.5 14\n"]))
+        assert (ses.at, ses.late, ses.rate) == ((90, 200), 2.5, 14)
+        gate = cam.here()
+        assert cam.c["places"][str(gate)]["at"] == [90, 200] == [*cam.motor_at()]
+        cam.center(.9, .25)                                                          # right and up: exact, with no time
+        await asyncio.sleep(.1)
+        assert ses.rx.stdin.getvalue().endswith(b"\ngo 76 160\n") and cam.here() != gate
+        cam.to_place(gate)
+        await cam.pulse
+        assert ses.rx.stdin.getvalue().endswith(b"\ngo 90 200\n") and cam.here() == gate
+        cam.out.look.direction = lambda d: {"left": "right", "right": "left"}.get(d, d)
+        cam.center(.9, .5)                                                           # mirrored picture
+        await asyncio.sleep(.1)
+        assert ses.rx.stdin.getvalue().endswith(b"\ngo 90 240\n")
+        ses.at_time = 0
+        ses.locate = lambda: ses._log(N(stdout=[b"ptz: at 80 10\n"]))                 # the Wyze app moved it
+        await cam.locate()
+        assert cam.motor_at() == (80, 10)
+        cam.center(1, .5)
+        await asyncio.sleep(.1)
+        assert ses.rx.stdin.getvalue().endswith(b"\ngo 80 60\n")
+        cam.center(0, .5)
+        cam.pulse.cancel()
         cam.c["path"] = "webrtc"                                                     # no commands on this path
         assert not cam.has_ptz
     asyncio.run(run())

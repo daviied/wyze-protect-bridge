@@ -1,56 +1,205 @@
 package wyze
 
-// Added by wyze-protect-bridge: pan/tilt for the Wyze cameras that use the local (TUTK) protocol.
-// Each line on stdin is "<horizontal> <vertical>": 1 = left or up, 2 = right or down, 0 = no move.
-// Command K11002 comes from docker-wyze-bridge.
+// Added by wyze-protect-bridge: pan/tilt for the Wyze cameras that use the local (TUTK) protocol, and a delay meter.
+//
+// Lines on stdin:
+//	"<horizontal> <vertical>"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
+//	"go <vertical> <horizontal>"   move to this position
+//	"?"   tell the position
+// Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second>".
+//
+// The commands K11000 to K11018 are known from docker-wyze-bridge. K11002 turns the motor of a Cam Pan v3 until it is at its
+// limit or gets a stop, so a stop must never wait behind another command, and it is sent more than one time.
 
 import (
 	"bufio"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/AlexxIT/go2rtc/pkg/tutk"
 )
 
 const (
-	KCmdRotary     = 11002
-	KCmdRotaryResp = 11003
+	KCmdRotary       = 11002
+	KCmdPosition     = 11006
+	KCmdPositionResp = 11007
+	KCmdGoTo         = 11018
 )
 
 var (
 	ptzOnce   sync.Once
 	ptzClient atomic.Pointer[Client]
+	ptzAsk    = make(chan struct{}, 1)
+	stopAgain = []time.Duration{120 * time.Millisecond, 300 * time.Millisecond}
 )
 
+func buildHL(cmd uint16, payload ...byte) []byte {
+	b := make([]byte, 16, 16+len(payload))
+	copy(b, "HL")                                              // magic
+	b[2] = 5                                                   // version
+	binary.LittleEndian.PutUint16(b[4:], cmd)                  //
+	binary.LittleEndian.PutUint16(b[6:], uint16(len(payload))) // payload len
+	return append(b, payload...)
+}
+
 func buildK11002(horizontal, vertical byte) []byte {
-	b := make([]byte, 19)
-	copy(b, "HL")                                    // magic
-	b[2] = 5                                         // version
-	binary.LittleEndian.PutUint16(b[4:], KCmdRotary) // 11002
-	binary.LittleEndian.PutUint16(b[6:], 3)          // payload len
-	b[16], b[17], b[18] = horizontal, vertical, 5    // 5 = speed
-	return b
+	return buildHL(KCmdRotary, horizontal, vertical, 5) // 5 = speed
+}
+
+func buildK11018(vertical byte, horizontal uint16, now time.Time) []byte {
+	p := binary.LittleEndian.AppendUint32(nil, uint32(now.UnixMilli()%1_000_000_000))
+	return buildHL(KCmdGoTo, binary.LittleEndian.AppendUint16(append(p, vertical), horizontal)...)
+}
+
+// parseLine returns the command for the camera, or nil. ask: the line only asks for the position.
+func parseLine(line string) (cmd []byte, stop, ask bool) {
+	var h, v byte
+	var pan uint16
+	if line == "?" {
+		return nil, false, true
+	}
+	if n, _ := fmt.Sscanf(line, "go %d %d", &v, &pan); n == 2 && v <= 180 && pan < 360 {
+		return buildK11018(v, pan, time.Now()), false, true
+	}
+	if n, _ := fmt.Sscan(line, &h, &v); n != 2 || h > 2 || v > 2 {
+		return nil, false, false
+	}
+	return buildK11002(h, v), h == 0 && v == 0, h == 0 && v == 0
+}
+
+// runPTZ sends each command at once and does not wait for an answer.
+func runPTZ(lines <-chan string, send func([]byte), ask func()) {
+	line, ok := <-lines
+	for ok {
+		cmd, stop, where := parseLine(line)
+		if cmd != nil {
+			send(cmd)
+		}
+		if where {
+			ask()
+		}
+		again := stopAgain
+		if !stop {
+			again = nil
+		}
+		for next := false; !next; {
+			var timer <-chan time.Time
+			if len(again) > 0 {
+				timer = time.After(again[0])
+			}
+			select {
+			case line, ok = <-lines:
+				next = true
+			case <-timer: // UDP can lose the stop
+				send(cmd)
+				again = again[1:]
+			}
+		}
+	}
 }
 
 // takePTZ makes this client the receiver of the commands.
 func (c *Client) takePTZ() {
 	ptzClient.Store(c)
-	ptzOnce.Do(func() { go readPTZ() })
+	ptzOnce.Do(func() {
+		lines := make(chan string, 16)
+		go func() {
+			for s := bufio.NewScanner(os.Stdin); s.Scan(); {
+				lines <- s.Text()
+			}
+			close(lines)
+		}()
+		go runPTZ(lines, func(b []byte) {
+			if err := ptzClient.Load().conn.WriteIOCtrl(b); err != nil {
+				fmt.Println("ptz: not sent:", err)
+			}
+		}, func() {
+			select {
+			case ptzAsk <- struct{}{}:
+			default:
+			}
+		})
+		go func() {
+			for range ptzAsk {
+				tellPosition()
+			}
+		}()
+	})
 }
 
-func readPTZ() {
-	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
-		var h, v byte
-		if n, _ := fmt.Sscan(lines.Text(), &h, &v); n != 2 || h > 2 || v > 2 {
-			continue
+// tellPosition reads the position until the motor stands still.
+func tellPosition() {
+	last := ""
+	for i := 0; i < 30; i++ {
+		at, err := ptzClient.Load().position()
+		if err != nil {
+			fmt.Println("ptz: no position:", err)
+			return
 		}
-		c := ptzClient.Load()
-		if _, err := c.conn.WriteAndWaitIOCtrl(buildK11002(h, v), c.matchHL(KCmdRotaryResp), 2*time.Second); err != nil {
-			fmt.Println("ptz: no answer from the camera:", err)
-		} else {
-			fmt.Println("ptz: the camera answered")
+		if at == last && i > 2 { // the motor can need some time to start
+			return
 		}
+		fmt.Println("ptz: at", at)
+		last = at
+		time.Sleep(600 * time.Millisecond)
+	}
+}
+
+func (c *Client) position() (string, error) {
+	req := buildHL(KCmdPosition, binary.LittleEndian.AppendUint32(nil, uint32(time.Now().Unix()))...)
+	res, err := c.conn.WriteAndWaitIOCtrl(req, c.matchHL(KCmdPositionResp), 2*time.Second)
+	if err != nil {
+		return "", err
+	}
+	return parsePosition(c.extractHL(res))
+}
+
+func parsePosition(hl []byte) (string, error) {
+	if len(hl) < 16+7 {
+		return "", fmt.Errorf("short answer")
+	}
+	return fmt.Sprintf("%d %d", hl[20], binary.LittleEndian.Uint16(hl[21:])), nil
+}
+
+// meter compares the clock of the camera with the clock here. If pictures come later and later, a queue grows on the way.
+type meter struct {
+	last, told time.Time
+	ts, no     uint32
+	n          int
+	late, best float64 // seconds
+}
+
+func (m *meter) add(now time.Time, ts, no uint32) (string, bool) {
+	if m.last.IsZero() {
+		m.last, m.told, m.ts, m.no = now, now, ts, no
+		return "", false
+	}
+	dt := now.Sub(m.last).Seconds()
+	diff := dt - float64(ts-m.ts)/90000
+	if no != m.no+1 && diff > 0.5 {
+		diff -= math.Round(diff) // pictures are lost, and the time stamps do not count full seconds
+	}
+	m.late += diff
+	m.best = math.Min(m.best+dt*0.0002, m.late) // two clocks never have the same speed
+	m.last, m.ts, m.no, m.n = now, ts, no, m.n+1
+	if s := now.Sub(m.told).Seconds(); s >= 10 {
+		text := fmt.Sprintf("delay: %.1f %.0f", m.late-m.best, float64(m.n)/s)
+		m.told, m.n = now, 0
+		return text, true
+	}
+	return "", false
+}
+
+func (m *meter) watch(p *tutk.Packet) {
+	if p.Channel == tutk.ChannelAudio {
+		return
+	}
+	if text, ok := m.add(time.Now(), p.Timestamp, p.FrameNo); ok {
+		fmt.Println(text)
 	}
 }

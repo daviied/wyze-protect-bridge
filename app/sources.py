@@ -6,7 +6,7 @@ import asyncio, json, logging, os, queue, re, socket, subprocess, tempfile, thre
 
 import numpy as np
 
-from .video import FAST, RAW, kill, read_exact, spawn
+from .video import FAST, RAW, kill, newest, read_exact, spawn
 
 log = logging.getLogger("sources")
 STEPS = {"left": "1 0", "right": "2 0", "up": "0 1", "down": "0 2"}
@@ -52,9 +52,17 @@ class Decoded:
 
     def _frames(self, dec):
         size = self.w * self.h * 3 // 2
-        while f := read_exact(dec.stdout, size):
-            self.first = self.first or time.time()
-            self.on_frame(self, f)
+
+        def read():
+            f = read_exact(dec.stdout, size)
+            if f and not self.first:
+                self.first = time.time()
+                self.begun()
+            return f
+        newest(read, lambda f: self.on_frame(self, f))
+
+    def begun(self):
+        """The first picture is here."""
 
     def _listen(self, *args, feed=None):
         """Sound uses its own process, so a camera with no sound, or a fault, cannot stop the video."""
@@ -80,6 +88,16 @@ class Decoded:
 
 class Go2rtcSession(Decoded):
     """One go2rtc process for each session. Its only stream is this camera."""
+
+    at, at_time = None, 0                        # position of the motor: vertical, horizontal
+    late, rate = 0, 0                            # more delay than at the start, in seconds; pictures per second
+
+    def begun(self):
+        if self.source.startswith("wyze:"):
+            self.locate()
+
+    def locate(self):
+        self._tell("?")
 
     def _run(self):
         path = ""
@@ -109,11 +127,19 @@ class Go2rtcSession(Decoded):
             self.dead = True
 
     def send(self, msg):
-        """Pan/tilt for go2rtc/ptz.go: "horizontal vertical". A stop is not necessary, because each command is one step."""
-        step = STEPS.get((msg.get("params") or {}).get("direction"))
-        if step and self.rx and "move-position" in msg.get("action", "") and "stop" not in msg["action"]:
+        """Pan/tilt for go2rtc/ptz.go."""
+        p, action = msg.get("params") or {}, msg.get("action", "").split("::")[-1]
+        if action == "stop-move-position":
+            self._tell("0 0")
+        elif action == "move-position" and p.get("direction") in STEPS:
+            self._tell(STEPS[p["direction"]])
+        elif action == "set-position":
+            self._tell(f"go {round(p['vertical'])} {round(p['horizontal'])}")
+
+    def _tell(self, line):
+        if self.rx:
             try:
-                self.rx.stdin.write((step + "\n").encode())
+                self.rx.stdin.write((line + "\n").encode())
                 self.rx.stdin.flush()
             except (OSError, ValueError):                       # the session ends
                 pass
@@ -137,7 +163,13 @@ class Go2rtcSession(Decoded):
                     line = str(d.get("error") or d.get("message") or "")
                 except ValueError:
                     pass
-                if line.startswith("ptz: "):
+                if line.startswith("ptz: at "):
+                    self.at, self.at_time = tuple(map(int, line[8:].split())), time.time()
+                elif line.startswith("delay: "):
+                    self.late, self.rate = map(float, line[7:].split())
+                    if self.late >= 1:
+                        log.info("The video comes %.1f s later than at the start (%.0f pictures per second)", self.late, self.rate)
+                elif line.startswith("ptz: "):
                     log.info("pan/tilt: %s", line[5:])
                 elif line:
                     self.error = clean_error(line)

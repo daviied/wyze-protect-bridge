@@ -126,6 +126,7 @@ function notes(c) {
   return [c.net_error && note('Network: ' + c.net_error, 'err'), s?.error && note(s.error, 'err'),
     c.unifi && c.unifi !== 'connected' && note(UNIFI[c.unifi], 'warn'),
     lamp && lamp !== 'connected' && note('Light: ' + LAMP[lamp][0].toLowerCase() + LAMP[lamp].slice(1), lamp === 'connecting' || lamp === 'wait' ? '' : 'warn'),
+    s?.late >= 1 && note(`The video from the camera comes ${s.late} s late. Move the camera nearer to the Wi-Fi router, or set Camera quality to SD.`, 'warn'),
     s?.damaged > 2 && note(`${s.damaged}% of the pictures from Blink have lost data. The app hides them. Move the camera nearer to the Wi-Fi router.`, 'warn'),
     s && !s.stream_ok && note('The Protect stream is starting.')].filter(Boolean);
 }
@@ -133,7 +134,7 @@ function facts(c) {
   const s = c.status;
   return [['Model', c.model_name], ['Protect', c.unifi ? (c.unifi === 'connected' ? 'Connected' + (c.unifi_now ? ` as ${c.unifi_now}` : '') : SHORT[c.unifi][0]) : 'Third-party camera (ONVIF)'],
     ['Address', c.address], c.lamp_state && ['Light', LAMP[c.lamp_state][0].toUpperCase() + LAMP[c.lamp_state].split('.')[0].slice(1) + (c.lamp_own && c.lamp_address ? ` (${c.lamp_address})` : '')],
-    s && ['Video path', PATH[s.path]], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
+    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.late >= .5 ? `, ${s.late} s late` : '')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
     .filter(x => x && x[1]).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]);
 }
 const accounts = () => S.account.ready || S.blink.ready;

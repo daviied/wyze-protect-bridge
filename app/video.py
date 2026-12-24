@@ -93,6 +93,32 @@ class Motion:
         return [z for z, n in self.hits.items() if n >= 2]
 
 
+def newest(read, show):
+    """Read all pictures at once, but show only the newest one. If not, each picture that is processed too slowly stays in a queue,
+    and the video comes later and later."""
+    new, ready = [], threading.Condition()
+
+    def run():
+        more = True
+        while more:
+            try:
+                more = read()
+            except (OSError, ValueError):
+                more = None
+            with ready:
+                new[:] = [more] if more or not new else [new[0], None]      # None = the end, after the last picture
+                ready.notify()
+    threading.Thread(target=run, daemon=True).start()
+    while True:
+        with ready:
+            while not new:
+                ready.wait()
+            f = new.pop(0)
+        if not f:
+            return
+        show(f)
+
+
 class Session:
     """One live connection to the camera."""
 
@@ -171,13 +197,13 @@ class Session:
 
     def _frames(self, dec):
         size = self.w * self.h * 3 // 2
-        try:
-            while f := read_exact(dec.stdout, size):
+
+        def read():
+            if f := read_exact(dec.stdout, size):
                 self.first = self.first or time.time()
                 self.seen += dec is self.dec
-                self.on_frame(self, f)
-        except (OSError, ValueError):
-            pass
+            return f
+        newest(read, lambda f: self.on_frame(self, f))
 
     def close(self):
         with self.lock:

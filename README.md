@@ -234,7 +234,8 @@ The server cuts out a part of the picture and enlarges it, 4 times at most. This
 - **In Protect:** open the presets of the camera in live view. Move the camera, then add a preset. **Home** is also a preset.
 - **In this app:** push **Save this view as a preset** on the camera page. The two lists are separate.
 - A preset saves the digital zoom exactly. The view stays until you move it. After tracking, the camera goes back to the last preset.
-- The motor of a Wyze camera gives no position. The app goes to the last saved position of the Wyze app, then turns for the same time as before. So first
+- **Cam Pan v3 on the local path:** the camera tells its position, so a preset is exact, also after you move the camera in the Wyze app.
+- **Solar Cam Pan and Cam Pan v4:** the motor gives no position. The app goes to the last saved position of the Wyze app, then turns for the same time as before. So first
   save one position in the Wyze app and push its button here, then save presets. With no saved position, small errors add up.
 - If you move the camera with the Wyze app, the app here does not know it. Push the button of a saved position before you save a preset.
 
@@ -253,7 +254,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - Usually the first seconds of motion are black, because the camera must wake.
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt works in two ways. Solar Cam Pan and Cam Pan v4 use the commands of the Cam Pan v4. Cam Pan v1, v2, v3 and Pan Pro use the
-  local command from docker-wyze-bridge. Only simulated cameras were tested. The log shows `the camera answered` for the local command.
+  local commands from docker-wyze-bridge. Only simulated cameras were tested. The log shows `no position` if a camera does not tell its position.
+- If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay.
 - Each camera uses CPU all the time for its stream. For less load, use 720p and 10 frames per second.
 
 ## Can it work without the cloud?

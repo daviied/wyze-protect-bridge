@@ -65,10 +65,14 @@ class Joins:
         return len(t) <= self.MOST
 
 
+STEPPERS = "WYZECP1_JEF", "HL_PAN2"      # local path: one command is one step. The motor of the others turns until it gets a stop
+VIEW = 100, 56           # degrees that the picture of a Cam Pan v3 shows
+LATE = 2                 # seconds. If the video on the LAN comes this much later than at the start, connect again
 SETTLE = 5               # seconds until the motor is at a saved position
 
 
 class Camera:
+    at = None                                               # position of the motor, if the camera tells it (local path)
     drive = place = None                                    # motor direction and its start time; the last preset
     checked, blocked = 0, False                             # last AI check; Protect does not want people
 
@@ -174,7 +178,7 @@ class Camera:
             self.turn = None
         if self.session and self.session.first:
             self._count(action, params)
-            if self.path == "local" and action != "stop-move-position":
+            if self.path == "local" and action == "move-position":
                 self.turn = self.loop.create_task(self._hold(msg))
             else:
                 self._send_ptz(msg)
@@ -198,10 +202,12 @@ class Camera:
             self.cfg.save()
 
     async def _hold(self, msg):
-        """On the local path, one command is one step. Repeat it until the user lets go, 10 s at most."""
-        for _ in range(20):
-            self._send_ptz(msg)
+        """On the local path: turn until the user lets go, 10 s at most."""
+        for n in range(20):
+            if n == 0 or self.c["model"] in STEPPERS:
+                self._send_ptz(msg)
             await asyncio.sleep(0.5)
+        self._send_ptz({**msg, "action": "camera-position::stop-move-position", "params": {}})
 
     def _send_ptz(self, msg):
         if not self.session:
@@ -270,9 +276,25 @@ class Camera:
             self.pulse = self.loop.create_task(self._pulse(x - .5, y - .5))
 
     # ---- presets. Protect saves only some numbers. "pan" is the number of a place that is saved here.
+    def motor_at(self):
+        """(vertical, horizontal), or None if the camera does not tell its position."""
+        if self.path != "local" or not self.has_ptz:
+            return None
+        self.at = getattr(self.session, "at", None) or self.at
+        return self.at
+
+    async def locate(self):
+        """Ask the camera for its position: the Wyze app can also move it."""
+        s, t = self.session, time.time()
+        if self.motor_at() and s and s.first and t - s.at_time > 3:
+            s.locate()
+            while s.at_time < t and time.time() - t < 1.5:
+                await asyncio.sleep(0.05)
+
     def here(self):
-        z = self.out.zoom
-        place, places = {"view": [round(v, 4) for v in z.goal or z.at], **(self.c["motor"] if self.has_ptz else {})}, self.c["places"]
+        z, at = self.out.zoom, self.motor_at()
+        motor = {"at": list(at)} if at else self.c["motor"] if self.has_ptz else {}
+        place, places = {"view": [round(v, 4) for v in z.goal or z.at], **motor}, self.c["places"]
         n = next((k for k, v in places.items() if v == place), None)
         if n is None:
             n = str(max(map(int, places), default=0) + 1)
@@ -290,7 +312,7 @@ class Camera:
         if self.digital:
             self.wake()
             self.out.zoom.aim(*p["view"], rest=True)
-        if self.has_ptz and "turned" in p:
+        if self.has_ptz and ("turned" in p or "at" in p):
             self.wake()
             self.pulse = self.loop.create_task(self._turn_to(p))
         return True
@@ -302,6 +324,10 @@ class Camera:
                     break
                 await asyncio.sleep(0.5)
             else:
+                return
+            if "at" in p:
+                if self.path == "local":
+                    self._go(*p["at"], wake)
                 return
             m = self.c["motor"]
             if p["base"] and p != {**p, **m}:                  # start from the saved position, so errors do not add up
@@ -320,6 +346,13 @@ class Camera:
                 self.ptz("stop-move-position", {}, wake)
         finally:
             self.turning, self.pulse_end = "", time.time()
+
+    def _go(self, vertical, horizontal, wake=True):
+        """The motor goes to this exact position."""
+        self.ptz("set-position", {"vertical": vertical, "horizontal": horizontal}, wake)
+        self.at = (vertical, horizontal)
+        if self.session and hasattr(self.session, "at"):
+            self.session.at = self.at                          # until the camera tells it
 
     def preset(self, d):
         """The presets in this app."""
@@ -342,8 +375,15 @@ class Camera:
             self.out.zoom.aim(1 + (MOST - 1) * max(0, min(100, percent)) / 100, *self.out.zoom.at[1:])
 
     async def _pulse(self, dx, dy, wake=True):
-        """The motor has no positions. Move for a time that agrees with the distance, one direction after the other."""
+        """Move for a time that agrees with the distance, one direction after the other. If the motor has positions, use them."""
         try:
+            if self.c["model"] == "HL_PAN3" and (at := self.motor_at()):      # horizontal: more = left, vertical: more = down
+                right, down = (1 if self.out.look.direction(d) == d else -1 for d in ("right", "down"))
+                new = max(0, min(180, round(at[0] + dy * down * VIEW[1]))), max(0, min(359, round(at[1] - dx * right * VIEW[0])))
+                if new != at:
+                    self._go(*new, wake)
+                    await asyncio.sleep(1)
+                return
             for d, names, part in ((dx, ("left", "right"), 1), (dy, ("up", "down"), 9 / 16)):
                 if abs(d) < 0.05:
                     continue
@@ -465,6 +505,9 @@ class Camera:
             return self.stop()
         s, n = self.session, self.next
         if s and s.dead and s.first and time.time() - s.first > 20:      # normal end: some cameras limit the time
+            return self.stop()
+        if s and s.first and getattr(s, "late", 0) >= LATE and now - s.first > 60:
+            log.info("%s: the video comes %.1f s too late, connect again", self.c["name"], s.late)
             return self.stop()
         if s and (s.dead or (not s.first and now - s.started > self.patience) or (s.first and self.out.source is s and now - self.out.t > 15)):
             self.fail(s.error or "No video from the camera")
@@ -668,6 +711,7 @@ class Camera:
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
                 "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(),
+                "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0)),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
                 "presets": [p["name"] for p in self.c["presets"]],
                 "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,
