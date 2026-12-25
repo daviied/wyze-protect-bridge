@@ -89,6 +89,7 @@ class Decoded(Paced):
 class Go2rtcSession(Decoded):
     """One go2rtc process for each session. Its only stream is this camera."""
 
+    told = deaf = False                          # the camera told its position; it does not answer now
     at, at_time = None, 0                        # position of the motor: vertical, horizontal
     late, rate, real = 0, 0, -1                  # more delay than at the start, in seconds; pictures per second; full delay (-1 = not known)
 
@@ -170,12 +171,13 @@ class Go2rtcSession(Decoded):
                 except ValueError:
                     pass
                 if line.startswith("ptz: at "):
-                    self.at, self.at_time = tuple(map(int, line[8:].split())), time.time()
+                    self.at, self.at_time, self.told, self.deaf = tuple(map(int, line[8:].split())), time.time(), True, False
                 elif line.startswith("delay: "):
                     self.late, self.rate, self.real, self.kbit = (*map(float, line[7:].split()), 0)[:4]
                     if self.late >= 1:
                         log.info("The video comes %.1f s later than at the start (%.0f pictures per second)", self.late, self.rate)
                 elif line.startswith("ptz: "):
+                    self.deaf = self.told and line.startswith("ptz: no position")      # it answered before
                     log.info("pan/tilt: %s", line[5:])
                 elif line:
                     self.error = clean_error(line)

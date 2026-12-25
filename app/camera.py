@@ -77,6 +77,7 @@ SETTLE = 5               # seconds until the motor is at a saved position
 class Camera:
     lessons = {}                                            # moves that can show the direction of the positions
     at = None                                               # position of the motor, if the camera tells it (local path)
+    deaf_at = 0                                             # last new connection because of the motor
     track_at, track_job, track_error = 0, None, ""          # time of the next try
     away = False                                            # the user moved the camera away from the home position
     drive = place = None                                    # motor direction and its start time; the last preset
@@ -260,6 +261,7 @@ class Camera:
             await asyncio.sleep(WEAVE)
         self._count("stop-move-position", {})
         self._send_ptz({**msg, "action": "camera-position::stop-move-position", "params": {}})
+        self.turning = ""                                     # a lost "stop" of the user must not block this direction
 
     async def _hold(self, msg):
         """On the local path: turn until the user lets go, 10 s at most."""
@@ -268,6 +270,7 @@ class Camera:
                 self._send_ptz(msg)
             await asyncio.sleep(0.5)
         self._send_ptz({**msg, "action": "camera-position::stop-move-position", "params": {}})
+        self.turning = ""                                     # a lost "stop" of the user must not block this direction
 
     def _send_ptz(self, msg):
         if not self.session:
@@ -601,6 +604,8 @@ class Camera:
         s, n = self.session, self.next
         if s and s.dead and s.first and time.time() - s.first > 20:      # normal end: some cameras limit the time
             return self.stop()
+        if self.no_motor(now):
+            return
         if s and s.first and getattr(s, "late", 0) >= LATE and now - s.first > 60:
             log.info("%s: the video comes %.1f s too late, connect again", self.c["name"], s.late)
             return self.stop()
@@ -729,6 +734,16 @@ class Camera:
         self.c["track_sent"], self.track_error = on, ""
         self.cfg.save()
         log.info("%s: tracking of the camera is %s", self.c["name"], "on" if on else "off")
+
+    def no_motor(self, now):
+        """The camera sends video, but it does not answer motor commands any more. Only a new connection helps."""
+        s = self.session
+        if not (s and s.first and getattr(s, "deaf", False) and now - self.deaf_at > 60):
+            return False
+        log.warning("%s: the camera does not answer motor commands, connect again", self.c["name"])
+        self.deaf_at, self.turning = now, ""
+        self.stop()
+        return True
 
     def color_night(self):
         """Color night vision as in Protect: each motion in the dark gives light for some seconds."""

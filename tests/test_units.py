@@ -617,6 +617,19 @@ def test_local_ptz():
         cam.c["zoom"] = "off"
         ses._log(N(stdout=[b"ptz: at 90 200\n", b"delay: 2.5 14 3.1\n"]))
         assert (ses.at, ses.late, ses.rate, ses.real) == ((90, 200), 2.5, 14, 3.1)
+        other = object.__new__(type(ses))                              # a camera that never tells its position is not "deaf"
+        other._log(N(stdout=[b"ptz: no position: timeout\n"]))
+        ses._log(N(stdout=[b"ptz: no position: timeout\n"]))
+        assert ses.deaf and not other.deaf
+        stops, cam.stop = [], lambda: stops.append(1)
+        cam.turning = "left"
+        cam.no_motor(time.time())
+        cam.no_motor(time.time())                                                              # one time in a minute
+        assert stops == [1] and cam.turning == ""
+        ses._log(N(stdout=[b"ptz: at 90 200\n"]))
+        assert not ses.deaf
+        del cam.stop
+        cam.turning = None
         gate = cam.here()
         assert cam.c["places"][str(gate)]["at"] == [90, 200] == [*cam.motor_at()]
         cam.c["pan_time"], cam.lessons = .2, {}

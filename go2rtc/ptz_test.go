@@ -2,6 +2,7 @@ package wyze
 
 import (
 	"bytes"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -124,5 +125,16 @@ func TestK110Track(t *testing.T) {
 	}
 	if cmd, _, _ := parseLine("track 3"); cmd != nil {
 		t.Fatal("track 3")
+	}
+}
+
+func TestK110Repeat(t *testing.T) {
+	var turn, stop atomic.Int32
+	repeat(func() error { turn.Add(1); return nil })
+	time.Sleep(60 * time.Millisecond)
+	repeat(func() error { stop.Add(1); return nil })
+	time.Sleep(200 * time.Millisecond)
+	if turn.Load() != 2 || stop.Load() != 3 {
+		t.Fatal(turn.Load(), stop.Load())
 	}
 }

@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd); out=$1; src=$(mktemp -d)
 git clone -q --depth 1 --branch v1.11.0 https://github.com/AlexxIT/go2rtc "$src"
 test "$(git -C "$src" rev-parse HEAD)" = 085d6ab6dbccc86b41f6416ff6dd072ed557ca72
 cp "$here"/ptz*.go "$src/pkg/wyze/"
-cp "$here"/find*.go "$src/pkg/tutk/dtls/"
+cp "$here"/find*.go "$here"/frame.go "$src/pkg/tutk/dtls/"
 cp "$here"/stamp.go "$src/pkg/tutk/"
 cd "$src"
 # the last line of Dial(): the camera accepted the login

@@ -39,6 +39,8 @@ const (
 var (
 	ptzOnce   sync.Once
 	ptzClient atomic.Pointer[Client]
+	ptzCount  atomic.Uint32
+	sameAgain = []time.Duration{40 * time.Millisecond, 70 * time.Millisecond}
 	ptzAsk    = make(chan struct{}, 1)
 	stopAgain = []time.Duration{120 * time.Millisecond, 300 * time.Millisecond}
 )
@@ -127,9 +129,9 @@ func (c *Client) takePTZ() {
 			close(lines)
 		}()
 		go runPTZ(lines, func(b []byte) {
-			if err := ptzClient.Load().conn.WriteIOCtrl(b); err != nil {
-				fmt.Println("ptz: not sent:", err)
-			}
+			conn := ptzClient.Load().conn
+			frame := conn.IOCtrlFrame(b)
+			repeat(func() error { return conn.WriteFrame(frame) })
 		}, func() {
 			select {
 			case ptzAsk <- struct{}{}:
@@ -144,11 +146,32 @@ func (c *Client) takePTZ() {
 	})
 }
 
+// repeat sends a command, and two times more if no newer command comes. An old "turn" must not come after a "stop".
+func repeat(write func() error) {
+	n := ptzCount.Add(1)
+	if err := write(); err != nil {
+		fmt.Println("ptz: not sent:", err)
+		return
+	}
+	go func() {
+		for _, wait := range sameAgain {
+			time.Sleep(wait)
+			if ptzCount.Load() != n {
+				return
+			}
+			_ = write()
+		}
+	}()
+}
+
 // tellPosition reads the position until the motor stands still.
 func tellPosition() {
 	last := ""
 	for i := 0; i < 30; i++ {
 		at, err := ptzClient.Load().position()
+		if err != nil {
+			at, err = ptzClient.Load().position()
+		}
 		if err != nil {
 			fmt.Println("ptz: no position:", err)
 			return
