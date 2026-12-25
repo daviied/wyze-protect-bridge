@@ -21,7 +21,7 @@ TRACK_HOME = 30          # seconds without a person, then go to the first saved 
 FIRST_FRAME = 45          # a sleeping camera needs some seconds before video starts
 TOLD = 30                 # seconds that a result of the Wyze AI is used
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
-OUTPUT_KEYS = ("height", "fps", "bitrate", "sound", "protocol", "encoder")
+OUTPUT_KEYS = ("height", "small", "fps", "bitrate", "sound", "protocol", "encoder")
 WALK = 10                 # seconds that the person in the virtual camera walks
 
 

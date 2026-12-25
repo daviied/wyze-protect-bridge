@@ -6,7 +6,7 @@ from xml.sax.saxutils import escape
 
 from aiohttp import web
 
-from .config import HEIGHTS
+from .config import HEIGHTS, second
 from .video import jpeg
 
 log = logging.getLogger("onvif")
@@ -263,7 +263,7 @@ class Device:
     # ---- media
     def dims(self, name):
         c = self.cam.c
-        return (HEIGHTS[c["height"]], c["height"], c["bitrate"]) if name == "main" else (640, 360, min(500, c["bitrate"]))
+        return (HEIGHTS[c["height"]], c["height"], c["bitrate"]) if name == "main" else second(c)
 
     def source_config(self, tag="tt:VideoSourceConfiguration"):
         w, h, _ = self.dims("main")

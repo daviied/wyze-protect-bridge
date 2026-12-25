@@ -132,6 +132,11 @@ function notes(c) {
     s?.damaged > 2 && note(`${s.damaged}% of the pictures from Blink have lost data. The app hides them. Move the camera nearer to the Wi-Fi router.`, 'warn'),
     s && !s.stream_ok && note('The Protect stream is starting.')].filter(Boolean);
 }
+/* Equal numbers give the smoothest movement: 20 pictures/s shown at 15 make each third step a double one */
+function best(c, e) {
+  const r = c.status?.rate, f = [10, 15, 20, 25, 30].find(x => Math.abs(x - r) <= 1);
+  return f && f !== e.fps && note(`The camera sends about ${f} pictures per second. For the smoothest movement, set Frames per second to ${f}.`);
+}
 function facts(c) {
   const s = c.status;
   return [['Model', c.model_name], ['Protect', c.unifi ? (c.unifi === 'connected' ? 'Connected' + (c.unifi_now ? ` as ${c.unifi_now}` : '') : SHORT[c.unifi][0]) : 'Third-party camera (ONVIF)'],
@@ -335,7 +340,9 @@ function cam() {
         c.kind === 'wyze' && el('div.two', {}, pick('Video path', e.path, ['auto', 'local', 'webrtc', 'lake'].map(x => [x, PATH[x]]), set('path')),
           pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source'))),
         el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)), pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
-          number('Bitrate', e.bitrate, set('bitrate', 1), {min: 200, max: 12000, step: 100, unit: 'kbit/s'}), pick('Video compression', e.encoder, [['fast', 'Low CPU (normal)'], ['good', 'Better at low bitrates, more CPU']], set('encoder'))),
+          number('Bitrate', e.bitrate, set('bitrate', 1), {min: 200, max: 12000, step: 100, unit: 'kbit/s'}), pick('Video compression', e.encoder, [['fast', 'Low CPU (normal)'], ['good', 'Better at low bitrates, more CPU']], set('encoder')),
+          e.height >= 1080 && pick('Second stream', e.small, [[720, '720p (good picture)'], [360, '360p (less CPU)']], set('small', 1), 'Protect shows it at medium and low quality.')),
+        best(c, e),
         note('If you change the resolution or the frame rate, remove the camera from Protect and adopt it again.')),
       sec('Sound', '', check('Sound', e.sound, set('sound'), 'Also records sound. In some places, the law requires that people agree to this.'),
         range('Microphone volume', e.mic.on ? e.mic.level : 0, ev => e.mic = {on: Number(ev.target.value) > 0, level: Number(ev.target.value) || e.mic.level}, v => v ? v + '%' : 'Off'),

@@ -267,6 +267,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
   on the picture, the Cam Pan v3 goes to an exact position. The app learns the direction of these positions from the arrows. The log shows `no position` if a camera does not tell its position.
 - If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
   from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
+- Protect shows the full stream only at its high quality. Medium and low quality use the **Second stream** (720p, or 360p for less CPU).
+- For the smoothest movement, use the same number of pictures per second as the camera. The Quality tab tells you the number.
 - The Wi-Fi can bring the pictures in groups. The app then waits up to 0.4 s, so that the movement is regular. If the Wi-Fi is steady,
   it does not wait.
 - **To Protect** on the camera page shows the part between this app and the UniFi console. *Video waits*: the network or the console is

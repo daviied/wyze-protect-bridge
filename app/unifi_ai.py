@@ -1,7 +1,7 @@
 """Runs app.protect_cam for one camera and follows its state."""
 import asyncio, json, logging, os, re, shutil, socket, sys, time
 
-from .config import HEIGHTS
+from .config import HEIGHTS, second
 from .lamp import Lamp
 from .talk import Talk
 from .zoom import MOST
@@ -77,7 +77,7 @@ class UnifiCam:
                 "--snapshot-url", f"{self.internal}/frame/{c['id']}", "--control-url", f"{self.internal}/ptz/{c['id']}", "--set-url", f"{self.internal}/set/{{}}/{c['id']}", "--restart-url", f"{self.internal}/restart/{c['id']}",
                 "--http-bind-address", "127.0.0.1", "--ai-sink-port", str(self.sink), "--ffmpeg-args=" + COPY,
                 "--hi-width", str(HEIGHTS[c["height"]]), "--hi-height", str(c["height"]), "--hi-fps", str(c["fps"]),
-                "--lo-width", "640", "--lo-height", "360", "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else []), *(["--zoom-ratio", str(MOST)] if self.cam.digital else []),
+                "--lo-width", str(second(c)[0]), "--lo-height", str(second(c)[1]), "--lo-fps", str(c["fps"]), *(["--ptz"] if ptz else []), *(["--zoom-ratio", str(MOST)] if self.cam.digital else []),
                 *(["--spotlight", "--light-url", f"{self.internal}/light/{c['id']}"] if self.cam.has_light else []),
                 *(["--speaker", "--talk-port", str(self.talk_port)] if self.talk_port else [])]
 

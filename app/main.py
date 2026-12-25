@@ -120,7 +120,7 @@ class Manager:
     def net_key(self, cam):
         c = cam.c
         if c["protocol"] == "unifi":
-            return ("unifi", cam.can_talk, cam.has_light and (c["lamp"], c["lamp_own"], c["lamp_ip"]), c["ip"], self.cfg["nvr"], c["name"], c["height"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
+            return ("unifi", cam.can_talk, cam.has_light and (c["lamp"], c["lamp_own"], c["lamp_ip"]), c["ip"], self.cfg["nvr"], c["name"], c["height"], c["small"], c["fps"], cam.controls, cam.digital, c["unifi_model"])
         return ("onvif", HOST_IP if SHARED else c["ip"])
 
     def ai_folder(self, cid):

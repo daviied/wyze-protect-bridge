@@ -9,6 +9,15 @@ from .osd import MIC, NEUTRAL as OSD, clean as clean_osd, clean_mic, clean_priva
 DATA = os.environ.get("DATA_DIR", "/data")
 MODES = ("motion", "schedule", "daynight", "always")
 HEIGHTS = {360: 640, 720: 1280, 1080: 1920, 1296: 2304}
+
+
+def second(c):
+    """Width, height and kbit/s of the second stream. Protect uses it for its medium and low quality."""
+    if c["height"] < 1080 or c["small"] < 720:
+        return 640, 360, min(500, c["bitrate"])
+    return 1280, 720, min(1500, max(500, c["bitrate"] // 2), c["bitrate"])
+
+
 SOURCES = ("360p", "SD", "HD", "2k")
 
 DEFAULTS = {
@@ -38,7 +47,7 @@ CAMERA = {
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
     "hold": 45, "max_clip": 300, "wake_on_view": True, "view_time": 120,
-    "sensitivity": 50, "source": "HD", "height": 1080, "fps": 15, "bitrate": 3000,
+    "sensitivity": 50, "source": "HD", "height": 1080, "small": 720, "fps": 15, "bitrate": 3000,
 }
 
 
@@ -108,6 +117,10 @@ def clean_camera(old, new):
         c["height"] = int(new["height"])
         if c["height"] not in HEIGHTS:
             raise ValueError("Bad resolution")
+    if "small" in new:
+        c["small"] = int(new["small"])
+        if c["small"] not in (360, 720):
+            raise ValueError("Bad second stream")
     for k in ("day_start", "day_end"):
         if k in new:
             c[k] = _hhmm(new[k])

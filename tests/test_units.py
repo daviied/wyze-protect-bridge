@@ -150,7 +150,7 @@ def test_one_slice(tmp_path):
     import re, struct, subprocess
     from app.video import Output
     out = Output.__new__(Output)
-    out.url, out.w, out.h, out.fps, out.rate = str(tmp_path), 1920, 1080, 15, 3000
+    out.url, out.w, out.h, out.fps, out.rate, out.sub = str(tmp_path), 1920, 1080, 15, 3000, (1280, 720, 1500)
     cmd = [str(tmp_path / "x.h264") if a.endswith("/main") else str(tmp_path / "y.h264") if a.endswith("/sub") else a for a in out._cmd()]
     cmd = " ".join(cmd).replace("-f rtsp -rtsp_transport tcp", "-f h264").split(" ")
     f = b"\x50" * (1920 * 1080 * 3 // 2)
@@ -774,3 +774,10 @@ def test_groups_of_pictures():
     steps = [b[1] - a[1] for a, b in zip(late, late[1:-3])]
     assert len(late) > 55 and max(steps) < .08
     assert max(t - start - f * .03 for f, t in late) < .35
+
+
+def test_second_stream():
+    from app.config import CAMERA, second
+    assert second(CAMERA) == (1280, 720, 1500) and second({**CAMERA, "small": 360}) == (640, 360, 500)
+    assert second({**CAMERA, "height": 720}) == (640, 360, 500) and second({**CAMERA, "bitrate": 800}) == (1280, 720, 500)
+    assert second({**CAMERA, "bitrate": 300})[2] == 300

@@ -7,6 +7,7 @@ import io, json, logging, os, struct, subprocess, sys, threading, time
 import numpy as np
 
 from . import gpu
+from .config import second
 from .look import Look
 from .zoom import Zoom
 from .osd import Overlay, Privacy
@@ -281,7 +282,7 @@ class Sound:
 
 
 class Output:
-    """Constant H.264 output with two qualities: main and sub (360p)."""
+    """Constant H.264 output with two qualities: main and sub."""
 
     preset = "superfast"
     HANG = 12                                     # seconds
@@ -289,6 +290,7 @@ class Output:
     def __init__(self, cam, url, on_motion):
         self.url, self.on_motion = url, on_motion
         self.w, self.h, self.fps, self.rate = cam["_w"], cam["height"], cam["fps"], cam["bitrate"]
+        self.sub = second(cam)
         self.preset = {"fast": "superfast", "good": "veryfast"}[cam["encoder"]]
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.w * self.h // 2)
         self.slot, self.t, self.source, self.running, self.ok = None, 0, None, True, 0
@@ -353,6 +355,7 @@ class Output:
         return self.overlay(slot, self.stats) if slot is not None and time.time() - self.t < STALE else self.black
 
     def _cmd(self, audio=None, chip=None):
+        w, h, rate = self.sub
         g = str(self.fps)                                    # a key picture each second: live view opens faster
         x = ["-c:v", "libx264", "-preset", self.preset, "-tune", "zerolatency", "-profile:v", "main", "-pix_fmt", "yuv420p",
              "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "1" if self.fps <= 20 else "2",      # a second thread adds a delay of one picture
@@ -368,8 +371,8 @@ class Output:
         return ["ffmpeg", "-v", "error", *(["-vaapi_device", chip["dev"]] if chip else []), "-thread_queue_size", "1",      # if not, 8 old pictures wait here on a busy server
                 "-probesize", "32", "-analyzeduration", "0", "-f", "ivf", "-i", "-",
                 *(["-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", str(Sound.RATE), "-ac", "1", "-i", f"pipe:{audio}"]
-                  if audio is not None else []), "-filter_complex", gpu.FILTER if chip else "[0:v]split[a][b];[b]scale=640:360:flags=fast_bilinear[c]",
-                *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
+                  if audio is not None else []), "-filter_complex", gpu.split(w, h) if chip else f"[0:v]split[a][b];[b]scale={w}:{h}:flags=fast_bilinear[c]",
+                *out("[a]", self.rate, "main"), *out("[c]", rate, "sub")]
 
     def _guard(self, p):
         """Stop an encoder that takes no picture for a long time. Then _run starts a new one."""

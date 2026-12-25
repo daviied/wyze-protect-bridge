@@ -7,12 +7,15 @@ log = logging.getLogger("gpu")
 W, H, N = 1920, 1080, 20                                      # size and number of the test pictures
 # Not each chip has each mode. Use the first one that works. The low-power encoder leaves the most room for other programs.
 MODES = (("-low_power", "1", "-rc_mode", "VBR"), ("-rc_mode", "VBR"), ("-low_power", "1", "-rc_mode", "CBR"), ("-rc_mode", "CBR"))
-FILTER = "[0:v]format=nv12,hwupload,split[a][b];[b]scale_vaapi=w=640:h=360[c]"
 
 lock = threading.Lock()
 enabled = True                                                # the setting of the user
 found = None                                                  # {"dev", "mode", "decode", "text"} after the test
 fails = 0
+
+
+def split(w, h):
+    return f"[0:v]format=nv12,hwupload,split[a][b];[b]scale_vaapi=w={w}:h={h}[c]"
 
 
 def encoder(mode, fps, rate):
@@ -53,7 +56,7 @@ def test(dev):
     for mode in MODES:
         try:
             r = _run(["-vaapi_device", dev, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{W}x{H}", "-framerate", "15", "-i", "-",
-                      "-filter_complex", FILTER, "-map", "[a]", *encoder(mode, 15, 6000), "-f", "h264", "-",
+                      "-filter_complex", split(640, 360), "-map", "[a]", *encoder(mode, 15, 6000), "-f", "h264", "-",
                       "-map", "[c]", *encoder(mode, 15, 500), "-f", "null", "-"], raw)
             if r.returncode or not r.stdout:
                 why = (r.stderr.decode(errors="replace").strip().splitlines() or ["no video"])[0][:150]
