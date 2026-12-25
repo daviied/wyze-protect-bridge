@@ -3,7 +3,7 @@ package wyze
 // Added by wyze-protect-bridge: pan/tilt for the Wyze cameras that use the local (TUTK) protocol, and a delay meter.
 //
 // Lines on stdin:
-//	"<horizontal> <vertical>"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
+//	"<horizontal> <vertical> [speed 1-9]"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
 //	"go <vertical> <horizontal>"   move to this position
 //	"?"   tell the position
 // Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second> <seconds>":
@@ -48,8 +48,8 @@ func buildHL(cmd uint16, payload ...byte) []byte {
 	return append(b, payload...)
 }
 
-func buildK11002(horizontal, vertical byte) []byte {
-	return buildHL(KCmdRotary, horizontal, vertical, 5) // 5 = speed
+func buildK11002(horizontal, vertical, speed byte) []byte {
+	return buildHL(KCmdRotary, horizontal, vertical, speed)
 }
 
 func buildK11018(vertical byte, horizontal uint16, now time.Time) []byte {
@@ -60,6 +60,7 @@ func buildK11018(vertical byte, horizontal uint16, now time.Time) []byte {
 // parseLine returns the command for the camera, or nil. ask: the line only asks for the position.
 func parseLine(line string) (cmd []byte, stop, ask bool) {
 	var h, v byte
+	speed := byte(5)
 	var pan uint16
 	if line == "?" {
 		return nil, false, true
@@ -67,10 +68,10 @@ func parseLine(line string) (cmd []byte, stop, ask bool) {
 	if n, _ := fmt.Sscanf(line, "go %d %d", &v, &pan); n == 2 && v <= 180 && pan < 360 {
 		return buildK11018(v, pan, time.Now()), false, true
 	}
-	if n, _ := fmt.Sscan(line, &h, &v); n != 2 || h > 2 || v > 2 {
+	if n, _ := fmt.Sscan(line, &h, &v, &speed); n < 2 || h > 2 || v > 2 || speed < 1 || speed > 9 {
 		return nil, false, false
 	}
-	return buildK11002(h, v), h == 0 && v == 0, h == 0 && v == 0
+	return buildK11002(h, v, speed), h == 0 && v == 0, h == 0 && v == 0
 }
 
 // runPTZ sends each command at once and does not wait for an answer.

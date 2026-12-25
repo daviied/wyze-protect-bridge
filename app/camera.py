@@ -23,6 +23,7 @@ TOLD = 30                 # seconds that a result of the Wyze AI is used
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
 OUTPUT_KEYS = ("height", "small", "fps", "bitrate", "sound", "protocol", "encoder")
 WAITS = {"low": 0, "auto": .4, "smooth": 1}      # seconds that a picture can wait, so that the movement is regular
+STEADY = {"local": {"speed": 5}}      # for a move by time: the user set the time at this speed
 WALK = 10                 # seconds that the person in the virtual camera walks
 
 
@@ -175,6 +176,8 @@ class Camera:
             self.wake()
         if params.get("direction"):
             params = {**params, "direction": self.out.look.direction(params["direction"])}
+            if self.path == "local":                          # the other cameras have no known speed value
+                params = {"speed": self.c["ptz_speed"], **params}
         msg = {"cmd": "run_action", "action": f"camera-position::{action}", "params": params}
         if self.turn:
             self.turn.cancel()
@@ -193,14 +196,14 @@ class Camera:
         """The motor gives no position. Remember how long it turned after the last saved position."""
         now, m = time.time(), self.c["motor"]
         if self.drive:
-            d, start = self.drive
+            d, start, speed = self.drive
             axis, sign = {"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}[d]
             turned = list(m["turned"])
-            turned[axis] = round(turned[axis] + sign * min(10 if self.path == "local" else 20, now - start), 2)
+            turned[axis] = round(turned[axis] + sign * min(10 if self.path == "local" else 20, now - start) * speed / 5, 2)
             m = {**m, "turned": turned}
         if action == "set-position":
             m = {"base": [params["horizontal"], params["vertical"]], "turned": [0, 0]}
-        self.drive = (params["direction"], now) if action == "move-position" else None
+        self.drive = (params["direction"], now, params.get("speed", 5)) if action == "move-position" else None
         if m != self.c["motor"]:
             self.c["motor"] = m
             self.cfg.save()
@@ -372,7 +375,7 @@ class Camera:
                 if abs(d) < 0.15:
                     continue
                 # The place is from the view of the camera, the command from the view of the user (mirrored picture).
-                self.ptz("move-position", {"direction": self.out.look.direction(names[d > 0]), "step": 1000}, wake)
+                self.ptz("move-position", {"direction": self.out.look.direction(names[d > 0]), "step": 1000, **STEADY.get(self.path, {})}, wake)
                 await asyncio.sleep(abs(d))
                 self.ptz("stop-move-position", {}, wake)
         finally:
@@ -423,7 +426,7 @@ class Camera:
             for d, names, part in ((dx, ("left", "right"), 1), (dy, ("up", "down"), 9 / 16)):
                 if abs(d) < 0.05:
                     continue
-                self.ptz("move-position", {"direction": names[d > 0], "step": 1000}, wake)
+                self.ptz("move-position", {"direction": names[d > 0], "step": 1000, **STEADY.get(self.path, {})}, wake)
                 await asyncio.sleep(abs(d) * part * self.c["pan_time"])
                 self.ptz("stop-move-position", {}, wake)
         finally:

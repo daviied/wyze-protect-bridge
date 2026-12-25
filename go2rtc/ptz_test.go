@@ -8,7 +8,7 @@ import (
 
 func TestK110Commands(t *testing.T) {
 	want := []byte{'H', 'L', 5, 0, 0xFA, 0x2A, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 5}
-	if got := buildK11002(1, 2); !bytes.Equal(got, want) {
+	if got := buildK11002(1, 2, 5); !bytes.Equal(got, want) {
 		t.Fatalf("got % x", got)
 	}
 	want = []byte{'H', 'L', 5, 0, 0x0A, 0x2B, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x39, 0x30, 0, 0, 90, 0x2C, 1}
@@ -92,5 +92,18 @@ func TestK110Meter(t *testing.T) {
 	before = 900 // a camera with a wrong clock
 	if s := run(func(i int) float64 { return float64(i) / 20 }, never); s != "delay: 0.0 20 -1.0" {
 		t.Fatal("clock:", s)
+	}
+}
+
+func TestK110Speed(t *testing.T) {
+	for line, want := range map[string]byte{"1 0": 5, "1 0 9": 9, "0 2 1": 1} {
+		if cmd, _, _ := parseLine(line); cmd == nil || cmd[18] != want {
+			t.Fatal(line, cmd)
+		}
+	}
+	for _, bad := range []string{"1 0 0", "1 0 10"} {
+		if cmd, _, _ := parseLine(bad); cmd != nil {
+			t.Fatal(bad)
+		}
 	}
 }

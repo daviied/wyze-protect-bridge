@@ -584,6 +584,14 @@ def test_local_ptz():
         await asyncio.sleep(0.1)
         cam.ptz("stop-move-position", {})
         assert ses.rx.stdin.getvalue().endswith(b"0 0\n0 2\n0 0\n")
+        cam.c["ptz_speed"] = 9
+        cam.ptz("move-position", {"direction": "left"})
+        await asyncio.sleep(0.1)
+        cam.ptz("stop-move-position", {})
+        assert ses.rx.stdin.getvalue().endswith(b"0 0\n1 0 9\n0 0\n")
+        cam.ptz("move-position", {"direction": "left", "speed": 5})                  # a move by time always has the same speed
+        cam.ptz("stop-move-position", {})
+        cam.c["ptz_speed"] = 5
         cam.c["model"] = "HL_PAN2"                                                   # one command = one step
         cam.ptz("move-position", {"direction": "right"})
         await asyncio.sleep(0.7)

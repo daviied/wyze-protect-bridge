@@ -38,8 +38,8 @@ const btn = (text, fn, cls = '', ok) => el('button' + (cls && '.' + cls), {type:
 const hint = t => t && el('span.hint', {}, t);
 const field = (label, props, more) => el('label.f', {}, el('span', {}, label), el('input', props), hint(more));
 const number = (label, value, oninput, {unit, more, ...props}) => el('label.f', {}, el('span', {}, label), el('span.unit', {}, el('input', {type: 'number', value, oninput, ...props}), unit && el('i', {}, unit)), hint(more));
-const range = (label, value, fn, show = v => v) => { const o = el('output', {}, show(value));
-  return el('label.f', {}, el('span', {}, label, o), el('input', {type: 'range', min: 0, max: 100, value, oninput: ev => { o.textContent = show(Number(ev.target.value)); fn(ev); }})); };
+const range = (label, value, fn, show = v => v, min = 0, max = 100) => { const o = el('output', {}, show(value));
+  return el('label.f', {}, el('span', {}, label, o), el('input', {type: 'range', min, max, value, oninput: ev => { o.textContent = show(Number(ev.target.value)); fn(ev); }})); };
 const pick = (label, value, opts, onchange, more) => el('label.f', {}, el('span', {}, label),
   el('select', {onchange}, opts.map(([v, t]) => el('option', {value: v, selected: String(v) === String(value)}, t))), hint(more));
 const check = (label, checked, onchange, more) => el('label.sw', {}, el('span', {}, label, hint(more)), el('input', {type: 'checkbox', role: 'switch', checked, onchange}));
@@ -197,9 +197,12 @@ function cam() {
   edit = edit || structuredClone(c);
   const e = edit, set = (k, num) => ev => { const t = ev.target; e[k] = t.type === 'checkbox' ? t.checked : num ? Number(t.value) : t.value; };
   e.osd = {...e.osd}; e.mic = {...e.mic};
-  const first = JSON.stringify(e), moves = c.status && (c.status.ptz || c.status.zoom);
+  let first = JSON.stringify(e); const moves = c.status && (c.status.ptz || c.status.zoom);
   dirty = () => JSON.stringify(e) !== first;
   const post = (path, body) => api(`cameras/${c.id}/${path}`, 'POST', body);
+  const speed = () => { const r = range('Speed of the motor', e.ptz_speed, () => {}, v => v, 1, 9);      // works at once, without Save
+    r.onchange = ev => { const v = e.ptz_speed = Number(ev.target.value); first = JSON.stringify({...JSON.parse(first), ptz_speed: v});
+      api('cameras/' + c.id, 'PUT', {ptz_speed: v}).catch(er => toast(er.message, true)); }; return r; };
   const img = shot(c); if (moves) { img.title = 'Click a point to center it'; img.style.cursor = 'crosshair';
     img.onclick = ev => { const r = img.getBoundingClientRect(); post('ptz', {center: [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height]}).catch(er => toast(er.message, true)); }; }
   const b = el('div.over', {}, badges(c)), n = el('div.notes', {}, notes(c)), dl = el('dl', {}, facts(c));
@@ -232,7 +235,7 @@ function cam() {
         btn(['motion', 'Test motion'], () => post('test-motion'), '', 'Motion sent to Protect'))), n,
       moves && el('div.card', {}, sec('Move and zoom', 'Hold a button to move. You can also click a point in the picture.', el('div.steer', {},
         el('div.ptz', {}, el('i'), P('up', 'up', 'Tilt up'), el('i'), P('left', 'left', 'Pan left'), el('i'), P('right', 'right', 'Pan right'), el('i'), P('down', 'down', 'Tilt down'), el('i')),
-        el('div.side', {}, c.status.zoom && el('div.lens', {}, P('out', 'minus', 'Zoom out'), full, P('in', 'plus', 'Zoom in')), spots, views,
+        el('div.side', {}, c.status.zoom && el('div.lens', {}, P('out', 'minus', 'Zoom out'), full, P('in', 'plus', 'Zoom in')), c.status.ptz && c.status.path === 'local' && speed(), spots, views,
           btn(['bookmark', 'Save this view as a preset'], async () => { const name = await ask('Save this view as a preset', '', 'Save', {input: 'Name of the preset'}); if (name === null) return;
             await send({name}); await load(); list(fresh()); }))))),
       el('div.card.last', {}, sec('Status', '', dl, c.status && ai))),

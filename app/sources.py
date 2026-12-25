@@ -132,7 +132,8 @@ class Go2rtcSession(Decoded):
         if action == "stop-move-position":
             self._tell("0 0")
         elif action == "move-position" and p.get("direction") in STEPS:
-            self._tell(STEPS[p["direction"]])
+            speed = p.get("speed", 5)
+            self._tell(STEPS[p["direction"]] + (f" {speed}" if speed != 5 else ""))
         elif action == "set-position":
             self._tell(f"go {round(p['vertical'])} {round(p['horizontal'])}")
 

@@ -263,8 +263,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - Usually the first seconds of motion are black, because the camera must wake.
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt works in two ways. Solar Cam Pan and Cam Pan v4 use the commands of the Cam Pan v4. Cam Pan v1, v2, v3 and Pan Pro use the
-  local commands from docker-wyze-bridge. Only simulated cameras were tested. For a click
-  on the picture, the Cam Pan v3 goes to an exact position. The app learns the direction of these positions from the arrows. The log shows `no position` if a camera does not tell its position.
+  local commands from docker-wyze-bridge. Only simulated cameras were tested. The page of a
+  camera on the local path has the speed of the motor, 1 to 9. For a click on the picture, the Cam Pan v3 goes to an exact position. The app learns the direction of these positions from the arrows. The log shows `no position` if a camera does not tell its position.
 - If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
   from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
 - Protect shows the full stream only at its high quality. Medium and low quality use the **Second stream** (720p, or 360p for less CPU).
