@@ -702,3 +702,38 @@ def test_yield_cpu():
     t = threading.Thread(target=lambda: (yield_cpu(), got.append(os.getpriority(os.PRIO_PROCESS, 0))))
     t.start(); t.join()
     assert got[0] >= 15 > os.getpriority(os.PRIO_PROCESS, 0)
+
+
+def test_encoder_pause(tmp_path, monkeypatch):
+    """The real encoder continues after a stop of 4 s, with sound. If it hangs, a new one starts."""
+    import json, os, signal, subprocess
+    from app import video
+    from app.config import CAMERA
+    mtx = os.environ.get("MEDIAMTX")
+    if not mtx:
+        pytest.skip("needs MediaMTX")
+    (tmp_path / "m.yml").write_text(json.dumps({"rtspAddress": ":18754", "rtspTransports": ["tcp"], "rtmp": False, "hls": False, "webrtc": False, "srt": False, "paths": {"all_others": {}}}))
+    server, got, real = subprocess.Popen([mtx, str(tmp_path / "m.yml")], stdout=subprocess.DEVNULL), [], video.spawn
+    time.sleep(.7)
+    monkeypatch.setattr(video, "spawn", lambda cmd, **kw: (got.append(real(cmd, **kw)), got[-1])[1])
+    monkeypatch.setattr(video.Output, "HANG", 6)
+    out = video.Output({**CAMERA, "_w": 640, "height": 360, "fps": 30, "name": "x", "protocol": "unifi"}, "rtsp://127.0.0.1:18754/x", lambda z: None)
+
+    def until(ok, limit):
+        end = time.time() + limit
+        while not ok():
+            assert time.time() < end
+            time.sleep(.05)
+    try:
+        until(lambda: out.ok, 10)
+        got[0].send_signal(signal.SIGSTOP)
+        time.sleep(4)
+        got[0].send_signal(signal.SIGCONT)
+        now = time.time()
+        until(lambda: out.ok > now + 1.5, 4)
+        assert len(got) == 1                                 # the same encoder continues
+        got[0].send_signal(signal.SIGSTOP)
+        until(lambda: len(got) == 2, 10)
+    finally:
+        out.close()
+        server.terminate()

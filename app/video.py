@@ -252,6 +252,7 @@ class Output:
     """Constant H.264 output with two qualities: main and sub (360p)."""
 
     preset = "superfast"
+    HANG = 12                                     # seconds
 
     def __init__(self, cam, url, on_motion):
         self.url, self.on_motion = url, on_motion
@@ -338,34 +339,52 @@ class Output:
                   if audio is not None else []), "-filter_complex", gpu.FILTER if chip else "[0:v]split[a][b];[b]scale=640:360:flags=fast_bilinear[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
 
+    def _guard(self, p):
+        """Stop an encoder that takes no picture for a long time. Then _run starts a new one."""
+        while p.poll() is None and self.running:
+            if time.monotonic() - self.beat > self.HANG:
+                log.warning("the encoder hangs")
+                p.kill()
+                return
+            time.sleep(.5)
+
     def _run(self):
         """Each picture has its real time (IVF format). A busy server then loses pictures, but the video does not come later and later."""
         while self.running:
             hear, say = os.pipe() if self.track else (None, None)
+            if self.track:
+                os.set_blocking(say, False)       # ffmpeg can wait for a picture before it reads more sound. Never wait for it here.
             chip = gpu.chip()
             p = spawn(self._cmd(hear, chip), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
             if self.track:
                 os.close(hear)
-            start, n, heard, last, sent = time.monotonic(), 0, 0, 0, 0          # n = the number of the picture, by the clock
+            start, n, heard, last, sent, rest = time.monotonic(), 0, 0, 0, 0, b""          # n = the number of the picture, by the clock
+            self.beat = start
+            threading.Thread(target=self._guard, args=(p,), daemon=True).start()
             try:
                 p.stdin.write(struct.pack("<4sHH4sHHIIQ", b"DKIF", 0, 32, b"I420", self.w, self.h, self.fps, 1, 0))
                 while self.running and chip is gpu.chip():     # or the user changed the setting
                     if self.track:                            # sound for the same time as the pictures, so both stay together
                         want = Sound.RATE * (n + 1) // self.fps
-                        os.write(say, self.sound.take(want - heard))
+                        rest += self.sound.take(want - heard)
                         heard = want
+                        try:
+                            rest = rest[os.write(say, rest):]
+                        except BlockingIOError:
+                            pass                              # the pipe is full: try again after this picture
                     f = self.current()
                     p.stdin.write(struct.pack("<IQ", len(f), n))
                     p.stdin.write(f)
                     sent += 1
+                    self.beat = time.monotonic()
                     if n - last >= 5 * self.fps:
                         self.lost, last, sent = max(0, 1 - sent / (n - last)), n, 0
                     if time.monotonic() - start > 3:
                         self.ok = time.time()
                     n = max(n + 1, int((time.monotonic() - start) * self.fps))
                     time.sleep(max(0, start + n / self.fps - time.monotonic()))
-            except OSError:
-                log.warning("encoder stopped, restart")
+            except Exception as e:                            # this thread must never end, because Protect then gets no video
+                log.warning("encoder stopped, restart (%s)", type(e).__name__)
                 if chip and self.running:
                     gpu.failed("encode")
             kill(p)
