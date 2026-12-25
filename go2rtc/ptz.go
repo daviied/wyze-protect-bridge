@@ -5,6 +5,7 @@ package wyze
 // Lines on stdin:
 //	"<horizontal> <vertical> [speed 1-9]"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
 //	"go <vertical> <horizontal>"   move to this position
+//	"track 1", "track 2"   the camera follows movement: on, off
 //	"home"   move to the start position of the camera
 //	"?"   tell the position
 // Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second> <seconds> <kbit/s>":
@@ -32,6 +33,7 @@ const (
 	KCmdPosition     = 11006
 	KCmdPositionResp = 11007
 	KCmdGoTo         = 11018
+	KCmdTrack        = 11022
 )
 
 var (
@@ -66,6 +68,9 @@ func parseLine(line string) (cmd []byte, stop, ask bool) {
 	var pan uint16
 	if line == "?" {
 		return nil, false, true
+	}
+	if line == "track 1" || line == "track 2" {
+		return buildHL(KCmdTrack, line[6]-'0'), true, false // "stop": send it again, UDP can lose it
 	}
 	if line == "home" {
 		return buildHL(KCmdReset, 3), false, true

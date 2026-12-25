@@ -3,6 +3,8 @@ import http.client, json, logging, os, threading, time
 
 import numpy as np
 
+from .models import wyze_tracks
+
 log = logging.getLogger("detect")
 MODEL = os.environ.get("AI_MODEL", "/opt/models/yolox_tiny.onnx")
 SIZE = 416
@@ -250,7 +252,7 @@ class Worker:
             st[2], st[3] = now, on
         out, frame, t = cam.out, cam.out.full, cam.out.t
         # Tracking needs the position at all times, so it always uses the model here.
-        track = cam.c["track"]["on"]
+        track = cam.c["track"]["on"] and not wyze_tracks(cam.c)
         if cam.c["ai_source"] == "wyze" and not track:
             return self._told(cam, port, st, now)
         if cam.c["ai_source"] == "motion" and not cam.flag and not track:

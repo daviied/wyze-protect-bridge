@@ -77,6 +77,7 @@ SETTLE = 5               # seconds until the motor is at a saved position
 class Camera:
     lessons = {}                                            # moves that can show the direction of the positions
     at = None                                               # position of the motor, if the camera tells it (local path)
+    track_at, track_job, track_error = 0, None, ""          # time of the next try
     away = False                                            # the user moved the camera away from the home position
     drive = place = None                                    # motor direction and its start time; the last preset
     checked, blocked = 0, False                             # last AI check; Protect does not want people
@@ -467,7 +468,7 @@ class Camera:
     def follow(self, boxes):
         """Keep a person in the picture. boxes: AI results, in the full picture."""
         now, people = time.time(), [b for b in boxes if b["type"] == "person" and b["coord"] != WHOLE]
-        if not (self.c["track"]["on"] and people and self.out.live) or now - self.manual < TRACK_PAUSE:
+        if not (self.c["track"]["on"] and not models.wyze_tracks(self.c) and people and self.out.live) or now - self.manual < TRACK_PAUSE:
             return
         b = next((b for b in people if b["track_id"] == self.who), None) or max(people, key=lambda b: b["coord"][2] * b["coord"][3])
         self.who, self.followed = b["track_id"], now
@@ -575,6 +576,7 @@ class Camera:
             self.motion("wyze")
         self.update_flag()
         self.color_night()
+        self.wyze_track()
         day = time.strftime("%F")
         if day != self.live_day:
             self.live_day, self.live_seconds = day, 0
@@ -704,6 +706,30 @@ class Camera:
         g = self.cfg
         return not is_day({**self.c, "day_source": "sun"}, datetime.now(ZoneInfo(g["timezone"])), g["latitude"], g["longitude"])
 
+    def wyze_track(self):
+        """Turn the tracking of the camera itself on or off, as set in Protect or here. Only after a change, so a change in the Wyze app stays."""
+        on = self.c["track"]["on"] and models.wyze_tracks(self.c)
+        if on == self.c["track_sent"] or self.c["kind"] != "wyze" or time.time() < self.track_at or self.track_job and not self.track_job.done():
+            return
+        if self.path == "local" and self.session and self.session.first:
+            self.session.send({"action": "camera-position::track", "params": {"on": on}})
+            self._tracked(on)
+        elif self.path == "lake":                             # the cloud can do this while the camera sleeps
+            self.track_job = asyncio.create_task(self._wyze_track(on))
+
+    async def _wyze_track(self, on):
+        try:
+            await self.wyze.track(self.c["mac"], self.c["model"], on)
+            self._tracked(on)
+        except WyzeError as e:
+            self.track_error, self.track_at = f"Wyze did not change the tracking: {e}", time.time() + 60
+            log.warning("%s: %s", self.c["name"], self.track_error)
+
+    def _tracked(self, on):
+        self.c["track_sent"], self.track_error = on, ""
+        self.cfg.save()
+        log.info("%s: tracking of the camera is %s", self.c["name"], "on" if on else "off")
+
     def color_night(self):
         """Color night vision as in Protect: each motion in the dark gives light for some seconds."""
         if not (self.c["color"]["on"] and self.flag and self.flag_until != self.color_seen and self.has_light) or (self.color_job and not self.color_job.done()):
@@ -810,6 +836,6 @@ class Camera:
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(), "lost": round(100 * self.out.lost), "waits": round(getattr(self.session, "waits", 0), 1),
                 "late": getattr(self.session, "late", 0), "kbit": round(getattr(self.session, "kbit", 0)), "rate": round(getattr(self.session, "rate", 0) or getattr(self.session, "speed", 0)), "real": getattr(self.session, "real", -1),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
-                "presets": [p["name"] for p in self.c["presets"]], "home": str(self.c["home"]) in self.c["places"],
+                "presets": [p["name"] for p in self.c["presets"]], "track_error": self.track_error, "home": str(self.c["home"]) in self.c["places"],
                 "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,
                        "blocked": self.blocked, "follows": time.time() - self.followed < 2}}

@@ -114,3 +114,15 @@ func TestK110Home(t *testing.T) {
 		t.Fatalf("% x", cmd)
 	}
 }
+
+func TestK110Track(t *testing.T) {
+	for line, want := range map[string]byte{"track 1": 1, "track 2": 2} {
+		cmd, again, _ := parseLine(line)
+		if !bytes.Equal(cmd, []byte{'H', 'L', 5, 0, 0x0E, 0x2B, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, want}) || !again {
+			t.Fatalf("% x", cmd)
+		}
+	}
+	if cmd, _, _ := parseLine("track 3"); cmd != nil {
+		t.Fatal("track 3")
+	}
+}

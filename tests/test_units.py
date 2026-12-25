@@ -885,3 +885,63 @@ def test_data_rate(monkeypatch):
         p.weigh(12500)
         now[0] += .1
     assert 950 < p.kbit < 1050
+
+
+def test_wyze_tracking():
+    """The tracking button of Protect changes the setting of the camera itself. This server then does not look for people to follow."""
+    import asyncio
+    from types import SimpleNamespace as N
+    from app import models
+    from app.camera import Camera
+    from app.wyze import Wyze, WyzeError
+
+    async def run():
+        sent, calls, fail = [], [], []
+        cam = object.__new__(Camera)
+        cam.path_no, cam.cfg, cam.session = 0, N(save=lambda: None), N(first=0, send=lambda m: sent.append((m["action"], m["params"])))
+
+        async def track(*a):
+            if fail:
+                raise WyzeError("no")
+            calls.append(a)
+        cam.wyze = N(track=track)
+
+        def use(model, **new):
+            cam.c = clean_camera({**CAMERA, "kind": "wyze", "model": model, "mac": "x"}, new)
+        use("HL_PAN3")
+        cam.wyze_track()
+        assert models.wyze_tracks(cam.c) and not sent                      # off at the start: leave the setting of the Wyze app
+        cam.c["track"] = {"on": True, "zoom": True}
+        cam.wyze_track()
+        assert not sent and not cam.c["track_sent"]                        # not connected: later
+        cam.session.first = 1
+        cam.wyze_track(), cam.wyze_track()
+        cam.c["track"]["on"] = False
+        cam.wyze_track()
+        assert sent == [("camera-position::track", {"on": True}), ("camera-position::track", {"on": False})]
+        cam.c["track"]["on"] = True
+        cam.wyze_track()
+        cam.c["follow_by"] = "app"                                         # not two at the same time
+        cam.wyze_track()
+        assert sent[-1][1] == {"on": False} and not models.wyze_tracks(cam.c)
+        use("ME_WCO3", track={"on": True})
+        fail.append(1)
+        cam.wyze_track()
+        await cam.track_job
+        cam.wyze_track()
+        assert cam.track_error and not calls and not cam.c["track_sent"]   # try again after a minute
+        fail.clear()
+        cam.track_at = 0
+        cam.wyze_track()
+        await cam.track_job
+        assert calls == [("x", "ME_WCO3", True)] and cam.c["track_sent"] and not cam.track_error
+        assert not models.wyze_tracks({**CAMERA, "kind": "virtual"})
+
+        w, asked = object.__new__(Wyze), []
+
+        async def device(*a):
+            asked.append(a)
+        w._device = device
+        await w.track("x", "ME_WCO3", True)
+        assert asked == [("/action/run_action", "x", "ME_WCO3", {"name": "camera-pnt", "properties": [{"prop": "tracking-ai", "value": True}]})]
+    asyncio.run(run())

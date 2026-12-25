@@ -135,6 +135,8 @@ class Go2rtcSession(Decoded):
             speed = p.get("speed", 5)
             ways = [STEPS[d].split() for d in p["direction"].split()]          # the motor can turn on both axes at the same time
             self._tell(" ".join(max(w) for w in zip(*ways)) + (f" {speed}" if speed != 5 else ""))
+        elif action == "track":
+            self._tell(f"track {1 if p['on'] else 2}")
         elif action == "go-home":
             self._tell("home")
         elif action == "set-position":

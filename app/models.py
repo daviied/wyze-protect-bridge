@@ -47,3 +47,8 @@ def info(model, kind="wyze"):
     note = NOTES.get(model) or ("" if model in MODELS else "Unknown model. The app tries each video path")
     return {"model_name": MODELS.get(model, (NAMES.get(model, model),))[0], "paths": list(paths(model)), "note": note,
             "light": kind == "wyze" and model in LIGHT, "talk": kind == "wyze" and "lake" in paths(model) and model in MODELS}
+
+
+def wyze_tracks(c):
+    """The camera follows a person itself. If so, this server does not turn the motor."""
+    return c.get("kind") == "wyze" and c.get("follow_by") == "wyze" and PTZ.get(c["model"]) in paths(c["model"], c["path"])

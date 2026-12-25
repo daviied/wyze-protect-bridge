@@ -228,6 +228,8 @@ The server cuts out a part of the picture and enlarges it, 4 times at most. This
 
 - **Mouse control:** push the mouse button in the live view of Protect. Click a point to center it, and use the wheel to zoom. This also works on the
   picture in this app (click only). On a camera with no motor, a click zooms in 2 times at that point. The buttons show only for PTZ models.
+- **Who follows** (Motion & AI tab): a Wyze camera with pan/tilt follows by itself, with no CPU here. The tracking button in Protect then changes the
+  tracking setting of the camera, as in the Wyze app. A change in the Wyze app does not show in Protect. Select **This server** for the function below.
 - **Follow a person:** turn it on with the tracking button in Protect, or in the camera settings. The zoomed picture follows the person. A motor turns
   only when the person is near the edge of the full picture. After 8 seconds with no person, the full picture comes back. After 30 seconds, a camera
   with a motor goes to the last preset, or to its home position.

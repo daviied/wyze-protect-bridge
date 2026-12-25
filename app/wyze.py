@@ -200,6 +200,11 @@ class Wyze:
         await self._device("/action/run_action", mac, model, {
             "iid": 5 if name == "spotlight" else 4, "name": name, "properties": [{"prop": "on", "value": "1" if on else "0"}]})
 
+    async def track(self, mac, model, on):
+        """The switch in the Wyze app: the camera follows a person itself."""
+        props = [{"prop": "tracking-ai", "value": on}] if model == "ME_WCO3" else [{"prop": "tracking-ai", "value": False}, {"prop": "tracking", "value": on}]
+        await self._device("/action/run_action", mac, model, {"name": "camera-pnt", "properties": props})
+
     async def battery(self, mac, model):
         """Percent, or None."""
         d = await self._device("/device-property/get_iot_prop", mac, model, {

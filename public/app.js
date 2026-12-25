@@ -123,7 +123,7 @@ function aiText(c) {
 /* Problems and next steps, then facts */
 function notes(c) {
   const s = c.status, lamp = c.lamp_state;
-  return [c.net_error && note('Network: ' + c.net_error, 'err'), s?.error && note(s.error, 'err'),
+  return [c.net_error && note('Network: ' + c.net_error, 'err'), s?.error && note(s.error, 'err'), s?.track_error && note(s.track_error, 'err'),
     c.unifi && c.unifi !== 'connected' && note(UNIFI[c.unifi], 'warn'),
     lamp && lamp !== 'connected' && note('Light: ' + LAMP[lamp][0].toLowerCase() + LAMP[lamp].slice(1), lamp === 'connecting' || lamp === 'wait' ? '' : 'warn'),
     s?.late >= 1 && note(`The video from the camera comes ${s.late} s late. Move the camera nearer to the Wi-Fi router, or set Camera quality to SD.`, 'warn'),
@@ -319,9 +319,10 @@ function cam() {
           pick('AI model', e.ai_model, [['tiny', 'Normal: finds more'], ['nano', 'Small: less CPU, misses more']], set('ai_model'))),
         number('Lowest AI score', e.ai_confidence, set('ai_confidence', 1), {min: 20, max: 95, unit: '%', more: 'A higher score gives fewer false alerts.'}),
         check('Also find small, far persons', e.ai_far, set('ai_far'), 'Uses 2 times the CPU.')),
-      uni && sec('Follow a person', 'You can also use the tracking button in Protect. The last change is used.', check('Follow a person', e.track.on, ev => e.track.on = ev.target.checked,
-          'This server then looks for people all the time (more CPU). A camera with no pan/tilt also needs the digital zoom. If you move the camera, tracking stops for 10 s.' + (c.status?.ptz ? ' First set a home position.' : '')),
-        check('Also zoom in', e.track.zoom, ev => e.track.zoom = ev.target.checked)),
+      uni && sec('Follow a person', 'You can also use the tracking button in Protect. The last change is used.', check('Follow a person', e.track.on, ev => e.track.on = ev.target.checked),
+        c.kind === 'wyze' && c.status?.ptz && pick('Who follows', e.follow_by, [['wyze', 'The camera (no CPU here)'], ['app', 'This server']], stay('follow_by'), 'The camera: the switch changes the tracking setting of the camera, as in the Wyze app.'),
+        (c.kind !== 'wyze' || !c.status?.ptz || e.follow_by === 'app') && el('div', {}, el('p.muted', {}, 'This server then looks for people all the time (more CPU). A camera with no pan/tilt also needs the digital zoom. If you move the camera, tracking stops for 10 s.' + (c.status?.ptz ? ' First set a home position.' : '')),
+          check('Also zoom in', e.track.zoom, ev => e.track.zoom = ev.target.checked))),
       S.faces && sec('Faces', '', check('Tell me who is there', e.faces, set('faces'), 'Shows the names on the Faces page.')));
     if (k === 'look') return card(sec('Picture', both, el('div.two', {}, check('Mirror (left and right)', e.image.mirror, look('mirror')), check('Flip (upside down)', e.image.flip, look('flip'))),
         el('div.two', {}, Object.entries(LOOK).map(([key, t]) => range(t, e.image[key], look(key)))),
