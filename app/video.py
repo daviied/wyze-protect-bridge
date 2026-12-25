@@ -266,6 +266,7 @@ class Output:
         self.zones = None                         # motion zones from Protect
         self.motion = Motion(cam["sensitivity"])
         self.got, self.stats = [], ""
+        self.lost = 0                             # part of the pictures (0 to 1) that a busy server could not send
         self.extras(cam)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -328,38 +329,41 @@ class Output:
         def out(label, rate, name):
             sound = ["-map", "1:a", "-c:a", "aac", "-b:a", "32k"] if audio is not None else []
             video = gpu.encoder(chip["mode"], self.fps, rate) if chip else [*x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k"]
-            return ["-map", label, *sound, *video,
+            return ["-map", label, *sound, *video, "-fps_mode", "vfr",      # do not fill the place of lost pictures
                     "-max_interleave_delta", "1", "-muxdelay", "0",      # do not wait for sound, and do not collect it
                     "-f", "rtsp", "-rtsp_transport", "tcp", f"{self.url}/{name}"]
-        return ["ffmpeg", "-v", "error", *(["-vaapi_device", chip["dev"]] if chip else []), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{self.w}x{self.h}",
-                "-framerate", str(self.fps), "-i", "-",
+        return ["ffmpeg", "-v", "error", *(["-vaapi_device", chip["dev"]] if chip else []), "-thread_queue_size", "1",      # if not, 8 old pictures wait here on a busy server
+                "-probesize", "32", "-analyzeduration", "0", "-f", "ivf", "-i", "-",
                 *(["-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", str(Sound.RATE), "-ac", "1", "-i", f"pipe:{audio}"]
                   if audio is not None else []), "-filter_complex", gpu.FILTER if chip else "[0:v]split[a][b];[b]scale=640:360:flags=fast_bilinear[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", min(500, self.rate), "sub")]
 
     def _run(self):
+        """Each picture has its real time (IVF format). A busy server then loses pictures, but the video does not come later and later."""
         while self.running:
             hear, say = os.pipe() if self.track else (None, None)
             chip = gpu.chip()
             p = spawn(self._cmd(hear, chip), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
             if self.track:
                 os.close(hear)
-            start, n = time.monotonic(), 0
-            nxt = start
+            start, n, heard, last, sent = time.monotonic(), 0, 0, 0, 0          # n = the number of the picture, by the clock
             try:
+                p.stdin.write(struct.pack("<4sHH4sHHIIQ", b"DKIF", 0, 32, b"I420", self.w, self.h, self.fps, 1, 0))
                 while self.running and chip is gpu.chip():     # or the user changed the setting
-                    if self.track:                            # the same time of sound for each picture, so both stay together
-                        n += 1
-                        os.write(say, self.sound.take(Sound.RATE * n // self.fps - Sound.RATE * (n - 1) // self.fps))
-                    p.stdin.write(self.current())
+                    if self.track:                            # sound for the same time as the pictures, so both stay together
+                        want = Sound.RATE * (n + 1) // self.fps
+                        os.write(say, self.sound.take(want - heard))
+                        heard = want
+                    f = self.current()
+                    p.stdin.write(struct.pack("<IQ", len(f), n))
+                    p.stdin.write(f)
+                    sent += 1
+                    if n - last >= 5 * self.fps:
+                        self.lost, last, sent = max(0, 1 - sent / (n - last)), n, 0
                     if time.monotonic() - start > 3:
                         self.ok = time.time()
-                    nxt += 1 / self.fps
-                    delay = nxt - time.monotonic()
-                    if delay > 0:
-                        time.sleep(delay)
-                    elif delay < -1:
-                        nxt = time.monotonic()
+                    n = max(n + 1, int((time.monotonic() - start) * self.fps))
+                    time.sleep(max(0, start + n / self.fps - time.monotonic()))
             except OSError:
                 log.warning("encoder stopped, restart")
                 if chip and self.running:

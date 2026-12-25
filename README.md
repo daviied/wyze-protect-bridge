@@ -266,6 +266,8 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
   local commands from docker-wyze-bridge. Only simulated cameras were tested. The log shows `no position` if a camera does not tell its position.
 - If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
   from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
+- **To Protect** on the camera page shows the part between this app and the UniFi console. *Video waits*: the network or the console is
+  too slow. *Pictures lost*: the CPU of the server is too busy. The app then leaves out pictures, so that the video stays on time.
 - Each camera uses CPU all the time for its stream. For less load, use 720p and 10 frames per second.
 
 ## Can it work without the cloud?

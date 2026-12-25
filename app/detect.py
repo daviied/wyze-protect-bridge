@@ -202,6 +202,14 @@ def motion_zones(conf):
         return None
 
 
+def yield_cpu():
+    """The video goes first. This thread, and the model threads that it starts, get only the CPU time that is left."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+    except OSError:
+        pass
+
+
 class Worker:
     """One thread for all cameras. cams() gives (camera, sink port) pairs."""
 
@@ -214,6 +222,7 @@ class Worker:
         self.thread.start()
 
     def _run(self):
+        yield_cpu()
         while self.run:
             start = time.monotonic()
             cams = self.cams()

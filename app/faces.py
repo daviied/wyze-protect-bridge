@@ -7,6 +7,8 @@ import base64, io, json, logging, os, secrets, threading, time
 
 import numpy as np
 
+from .detect import yield_cpu
+
 log = logging.getLogger("faces")
 FOLDER = os.environ.get("FACE_MODELS", "/opt/models")
 SIZE = 640
@@ -205,6 +207,7 @@ class Faces:
                     log.info("%s: %s face", camera, "a known" if s["who"] else "an unknown")     # no names in the log
 
     def _run(self):
+        yield_cpu()
         while self.run:
             self.wake.wait(0.5)
             if not self.on:

@@ -38,6 +38,18 @@ class Firmware:
             json.dump(self.known, f)
 
 
+def waiting(ip, nvr, table="/proc/net/tcp"):
+    """Bytes that wait here because the network or the UniFi console does not take them fast enough."""
+    def code(a):
+        return "%08X" % int.from_bytes(socket.inet_aton(a), sys.byteorder)
+    try:
+        with open(table) as f:
+            rows = [x.split() for x in f.readlines()[1:]]
+        return max((int(r[4].split(":")[0], 16) for r in rows if r[1][:8] == code(ip) and r[2][:8] == code(nvr) and r[3] == "01"), default=0)
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
 class UnifiCam:
     port = 443
 

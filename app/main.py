@@ -21,7 +21,7 @@ from .net import Net, NoAddress
 from .onvif import Device, Discovery, direction
 from .update import Updates
 from .unifi_models import MODELS, closest
-from .unifi_ai import Firmware, UnifiCam
+from .unifi_ai import Firmware, UnifiCam, waiting
 from .video import jpeg
 from .wyze import Wyze, WyzeError
 from .wyze import hash_password as wyze_hash
@@ -424,6 +424,7 @@ async def state(req):
         dev = m.devs.get(c["id"])
         cams.append({**{k: v for k, v in c.items() if k != "lan"}, **models.info(c["model"], c["kind"]), "address": f"{dev[0].host}:{dev[0].port}" if dev else "",
                      "unifi_auto": unifi_name(closest(c["kind"], c["model"], m.cams[c["id"]].controls)) if c["id"] in m.cams else "",
+                     "queue": round(waiting(dev[0].host, m.cfg["nvr"]) / (c["bitrate"] * 125), 1) if dev and hasattr(dev[0], "sysid") else 0,      # seconds
                      "unifi_now": unifi_name(getattr(dev[0], "sysid", "")) if dev else "",
                      "unifi": getattr(dev[0], "state", "") if dev else "", "lamp_state": getattr(getattr(dev[0], "lamp", None), "state", "") if dev else "", "lamp_address": getattr(getattr(dev[0], "lamp", None), "at", "") if dev else "", "net_error": m.net_error.get(c["id"], ""),
                      "status": m.cams[c["id"]].status() if c["id"] in m.cams else None})

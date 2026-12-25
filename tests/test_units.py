@@ -147,13 +147,15 @@ def test_blink_token(monkeypatch):
 
 def test_one_slice(tmp_path):
     """Protect's live view shows only the first slice of a picture."""
-    import re, subprocess
+    import re, struct, subprocess
     from app.video import Output
     out = Output.__new__(Output)
     out.url, out.w, out.h, out.fps, out.rate = str(tmp_path), 1920, 1080, 15, 3000
     cmd = [str(tmp_path / "x.h264") if a.endswith("/main") else str(tmp_path / "y.h264") if a.endswith("/sub") else a for a in out._cmd()]
     cmd = " ".join(cmd).replace("-f rtsp -rtsp_transport tcp", "-f h264").split(" ")
-    subprocess.run(cmd, input=b"\x50" * (1920 * 1080 * 3 // 2) * 8, check=True)
+    f = b"\x50" * (1920 * 1080 * 3 // 2)
+    data = struct.pack("<4sHH4sHHIIQ", b"DKIF", 0, 32, b"I420", 1920, 1080, 15, 1, 0) + b"".join(struct.pack("<IQ", len(f), n) + f for n in range(8))
+    subprocess.run(cmd, input=data, check=True)
     for f in ("x.h264", "y.h264"):
         kinds = [m[0] & 31 for m in re.findall(b"\0\0\1(.)", (tmp_path / f).read_bytes(), re.S)]
         assert sum(k in (1, 5) for k in kinds) == 8
@@ -648,3 +650,55 @@ def test_zoom_no_motor(tmp_path):
         cam.c = clean_camera({**cam.c, "kind": "virtual"}, {"zoom": "off"})
         assert cam.has_ptz and not cam.digital and cam.controls
     asyncio.run(run())
+
+
+def test_busy_encoder(monkeypatch):
+    """If the encoder is too slow, it loses pictures, but each picture and the sound keep the real time."""
+    import struct, subprocess, sys
+    from app import video
+    from app.config import CAMERA
+    slow = ("import sys,struct,os,time,threading\n"
+            "a=int(sys.argv[1]); heard=[0]\n"
+            "def ear():\n"
+            "    while b:=os.read(a,65536): heard[0]+=len(b)\n"
+            "threading.Thread(target=ear,daemon=True).start()\n"
+            "f=sys.stdin.buffer; f.read(32); t=time.time()\n"
+            "for i in range(26):\n"
+            "    n,k=struct.unpack('<IQ',f.read(12)); f.read(n); print(k,round((time.time()-t)*15,1),round(heard[0]/32000*15,1),flush=True); time.sleep(1.5 if i==5 else .2)\n")
+    got = []
+
+    def spawn(cmd, **kw):
+        p = subprocess.Popen([sys.executable, "-c", slow, str(kw["pass_fds"][0])], bufsize=0, stdout=subprocess.PIPE, **kw)
+        got.append(p)
+        return p
+    monkeypatch.setattr(video, "spawn", spawn)
+    out = video.Output({**CAMERA, "_w": 640, "height": 360, "fps": 15, "name": "x", "protocol": "unifi"}, "x", lambda z: None)
+    try:
+        while not got:
+            time.sleep(.01)
+        rows = [tuple(map(float, got[0].stdout.readline().split())) for _ in range(26)]
+    finally:
+        out.running = False
+        got[0].kill()
+        out.close()
+    assert all(b[0] > a[0] for a, b in zip(rows, rows[1:])) and rows[-1][0] > 70
+    assert max(now - k for k, now, _ in rows[9:]) < 8 and out.lost > .5             # also soon after the stop of 1.5 s
+    assert all(abs(sound - k) < 6 for k, _, sound in rows[10:])
+
+
+def test_waiting(tmp_path):
+    from app.unifi_ai import waiting
+    (tmp_path / "tcp").write_text("  sl  local_address rem_address   st tx_queue rx_queue\n"
+                                  "   0: 280AA8C0:C350 020AA8C0:1D7E 01 0003D090:00000000 01:00000014 00000000 0 0 1\n"
+                                  "   1: 290AA8C0:C350 020AA8C0:1D7E 01 000FFFFF:00000000 01:00000014 00000000 0 0 1\n")
+    assert waiting("192.168.10.40", "192.168.10.2", tmp_path / "tcp") == 250000
+    assert waiting("192.168.10.42", "192.168.10.2", tmp_path / "tcp") == 0 == waiting("192.168.10.40", "192.168.10.2", tmp_path / "none")
+
+
+def test_yield_cpu():
+    import os, threading
+    from app.detect import yield_cpu
+    got = []
+    t = threading.Thread(target=lambda: (yield_cpu(), got.append(os.getpriority(os.PRIO_PROCESS, 0))))
+    t.start(); t.join()
+    assert got[0] >= 15 > os.getpriority(os.PRIO_PROCESS, 0)
