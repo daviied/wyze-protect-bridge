@@ -30,7 +30,7 @@ const ICON = {
   moon: '<path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/>', bulb: '<path d="M9 18h6M10 21h4"/><path d="M8.500 15a6 6 0 1 1 7 0c-.600.500-1 1.200-1 2v1h-5v-1c0-.800-.400-1.500-1-2z"/>', motion: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>', close: '<path d="M6 6l12 12M18 6 6 18"/>', check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>',
   alert: '<path d="M12 4 2.500 20h19z"/><path d="M12 10v4M12 17v.010"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.010"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', refresh: '<path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/>',
-  out: '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>', bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>'};
+  out: '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>', home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>'};
 const icon = n => { const e = el('span.ic', {'aria-hidden': 'true'}); e.innerHTML = `<svg viewBox="0 0 24 24">${ICON[n]}</svg>`; return e; };
 /* btn('Text' or ['icon', 'Text'], ...) */
 const face = t => Array.isArray(t) ? [icon(t[0]), t[1]] : [t];
@@ -236,6 +236,7 @@ function cam() {
       moves && el('div.card', {}, sec('Move and zoom', 'Hold a button to move. You can also click a point in the picture.', el('div.steer', {},
         el('div.ptz', {}, el('i'), P('up', 'up', 'Tilt up'), el('i'), P('left', 'left', 'Pan left'), el('i'), P('right', 'right', 'Pan right'), el('i'), P('down', 'down', 'Tilt down'), el('i')),
         el('div.side', {}, c.status.zoom && el('div.lens', {}, P('out', 'minus', 'Zoom out'), full, P('in', 'plus', 'Zoom in')), c.status.ptz && c.status.path === 'local' && speed(), spots, c.status.path === 'lake' && el('p.muted', {}, 'For an exact preset: save a position in the Wyze app, push its button here, then save the preset.'), views,
+          c.status.ptz && el('div.row', {}, btn(['home', 'Home'], () => send({home: 'go'}), '', 'The camera moves'), btn('Set this view as home', () => send({home: 'set'}), '', 'Home position saved')),
           btn(['bookmark', 'Save this view as a preset'], async () => { const name = await ask('Save this view as a preset', '', 'Save', {input: 'Name of the preset'}); if (name === null) return;
             await send({name}); await load(); list(fresh()); }))))),
       el('div.card.last', {}, sec('Status', '', dl, c.status && ai))),
@@ -319,7 +320,7 @@ function cam() {
         number('Lowest AI score', e.ai_confidence, set('ai_confidence', 1), {min: 20, max: 95, unit: '%', more: 'A higher score gives fewer false alerts.'}),
         check('Also find small, far persons', e.ai_far, set('ai_far'), 'Uses 2 times the CPU.')),
       uni && sec('Follow a person', 'You can also use the tracking button in Protect. The last change is used.', check('Follow a person', e.track.on, ev => e.track.on = ev.target.checked,
-          'This server then looks for people all the time (more CPU). A camera with no pan/tilt also needs the digital zoom. If you move the camera, tracking stops for 10 s.' + (c.status?.ptz ? ' First save a home position in the Wyze app.' : '')),
+          'This server then looks for people all the time (more CPU). A camera with no pan/tilt also needs the digital zoom. If you move the camera, tracking stops for 10 s.' + (c.status?.ptz ? ' First set a home position.' : '')),
         check('Also zoom in', e.track.zoom, ev => e.track.zoom = ev.target.checked)),
       S.faces && sec('Faces', '', check('Tell me who is there', e.faces, set('faces'), 'Shows the names on the Faces page.')));
     if (k === 'look') return card(sec('Picture', both, el('div.two', {}, check('Mirror (left and right)', e.image.mirror, look('mirror')), check('Flip (upside down)', e.image.flip, look('flip'))),
@@ -329,6 +330,7 @@ function cam() {
         pick('Digital zoom', e.zoom, [['auto', 'Auto: on if the camera has pan/tilt'], ['on', 'On'], ['off', 'Off']], set('zoom'),
           uni ? 'Protect shows the zoom control only for a PTZ model. If you turn zoom on for a camera with no pan/tilt, save, remove the camera from Protect, push “Adopt again”, then adopt it.' : 'In this connection mode, zoom works only with the buttons in this app.'),
         number('Back to the full picture after', e.zoom_back, set('zoom_back', 1), {min: 0, max: 3600, unit: 's', more: '0 = never.'}),
+        c.status?.ptz && number('Go home after', e.home_after, set('home_after', 1), {min: 0, max: 1440, unit: 'min', more: 'With no move by you. 0 = never.'}),
         c.status?.ptz && number('Time to turn by one picture width', e.pan_time, set('pan_time', 1), {min: 1, max: 30, unit: 's', more: 'If a click moves the camera too far, use a lower number.'})));
     if (k === 'text') return card(sec('Text on the video', both, el('div.two', {}, [['name', 'Name'], ['date', 'Date and time'], ['logo', 'Logo'], ['stats', 'Stats']].map(([x, t]) => check(t, e.osd[x], ev => e.osd[x] = ev.target.checked))),
         el('div.two', {}, pick('Position', e.osd.place, PLACES, ev => e.osd.place = ev.target.value), range('Size', e.osd.size, ev => e.osd.size = Number(ev.target.value))),

@@ -107,3 +107,10 @@ func TestK110Speed(t *testing.T) {
 		}
 	}
 }
+
+func TestK110Home(t *testing.T) {
+	cmd, stop, ask := parseLine("home")
+	if !bytes.Equal(cmd, []byte{'H', 'L', 5, 0, 0xFC, 0x2A, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3}) || stop || !ask {
+		t.Fatalf("% x", cmd)
+	}
+}

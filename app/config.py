@@ -42,7 +42,7 @@ TRACK = {"on": False, "zoom": True}                   # follow a person
 CAMERA = {
     "id": "", "name": "", "kind": "wyze", "mac": "", "model": "", "enabled": True, "faces": True, "sound": False, "talk": False, "lamp": True, "lamp_own": False, "lamp_ip": "", "hide_logo": False, "image": NEUTRAL, "image_protect": {},     # image_protect: the last values from Protect
     "osd": OSD, "osd_protect": {}, "mic": MIC, "mic_protect": {}, "privacy": [],
-    "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "color": COLOR, "color_protect": {}, "pan_time": 3, "ptz_speed": 5, "ai_far": True, "encoder": "fast", "presets": [], "places": {}, "motor": {"base": None, "turned": [0, 0]}, "senses": {}, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
+    "protocol": "onvif", "unifi_model": "auto", "zoom": "auto", "zoom_back": 120, "track": TRACK, "track_protect": {}, "color": COLOR, "color_protect": {}, "pan_time": 3, "ptz_speed": 5, "ai_far": True, "encoder": "fast", "presets": [], "places": {}, "home": None, "home_protect": None, "home_after": 0, "motor": {"base": None, "turned": [0, 0]}, "senses": {}, "ai_confidence": 50, "ai_types": ["person", "vehicle", "animal"], "ai_rate": 3, "ai_model": "tiny", "ai_source": "always",
     "path": "auto", "lan": {}, "auto_motion": 5,      # lan: key and address for local video. Secret
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
@@ -126,7 +126,7 @@ def clean_camera(old, new):
             c[k] = _hhmm(new[k])
     for k, lo, hi in (("hold", 10, 600), ("max_clip", 30, 3600), ("view_time", 30, 3600),
                       ("sensitivity", 0, 100), ("fps", 5, 30), ("bitrate", 200, 12000),
-                      ("auto_motion", 0, 1440), ("ai_confidence", 20, 95), ("ai_rate", 1, 5), ("zoom_back", 0, 3600), ("pan_time", 1, 30), ("ptz_speed", 1, 9)):
+                      ("auto_motion", 0, 1440), ("ai_confidence", 20, 95), ("ai_rate", 1, 5), ("zoom_back", 0, 3600), ("pan_time", 1, 30), ("ptz_speed", 1, 9), ("home_after", 0, 1440)):
         if k in new:
             c[k] = _int(new[k], lo, hi, k)
     if "image" in new:

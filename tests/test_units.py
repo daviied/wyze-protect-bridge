@@ -659,6 +659,31 @@ def test_local_ptz():
         assert ses.rx.stdin.getvalue().endswith(b"\ngo 80 60\n")
         cam.center(0, .5)
         cam.pulse.cancel()
+        async def last(line):
+            await asyncio.sleep(.1)
+            assert ses.rx.stdin.getvalue().endswith(line)
+        cam.spots = []
+        cam.go_home()                                                                # no home position: the camera knows its start position
+        await last(b"\nhome\n")
+        ses.at = (70, 30)
+        cam.preset({"home": "set"})
+        ses.at = (80, 90)
+        there = cam.here()
+        cam.preset({"home": "go"})
+        await last(b"\ngo 70 30\n")
+        cam.go_home(protect=0)                                                       # Protect has no home position
+        await last(b"\ngo 70 30\n")
+        cam.go_home(protect=there)                                                   # a new one from Protect
+        await last(b"\ngo 80 90\n")
+        ses.at = (10, 20)
+        cam.preset({"home": "set"})
+        ses.at = (80, 90)
+        cam.go_home(protect=there)                                                   # the last change was here
+        await last(b"\ngo 10 20\n")
+        assert not cam.away
+        cam.center(1, .5)
+        assert cam.away
+        cam.pulse.cancel()
         cam.c["path"] = "webrtc"                                                     # no commands on this path
         assert not cam.has_ptz
     asyncio.run(run())

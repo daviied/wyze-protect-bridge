@@ -757,7 +757,7 @@ async def position(req):
 @routes.post("/api/cameras/{id}/preset")
 async def preset(req):
     d, cam = await req.json(), running(req)
-    if "name" in d:
+    if "name" in d or d.get("home") == "set":
         await cam.locate()
     cam.preset(d)
     return web.json_response({"ok": True})
@@ -793,10 +793,20 @@ async def child_ptz(req):
     if "where" in d:
         await cam.locate()
         return web.json_response({"place": cam.here(), "zoom": round((cam.out.zoom.scale - 1) / (MOST - 1) * 100)})
+    if "new_home" in d:
+        if d["new_home"] is None:
+            await cam.locate()
+            cam.set_home(cam.here())
+        else:
+            cam.home_from(d["new_home"])
+        return web.json_response({"ok": True})
+    if d.get("home"):
+        cam.go_home(protect=d.get("place"))
+        return web.json_response({"ok": True})
     if "spot" in d and cam.to_place(d.get("place")):
         return web.json_response({"ok": True})
     if "spot" in d:
-        cam.go_home() if d.get("home") else cam.go_to(int(d["spot"]))
+        cam.go_to(int(d["spot"]))
         return web.json_response({"ok": True})
     if "center" in d:
         x, y = (max(0, min(1000, float(v))) / 1000 for v in d["center"])

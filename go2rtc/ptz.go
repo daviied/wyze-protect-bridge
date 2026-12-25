@@ -5,6 +5,7 @@ package wyze
 // Lines on stdin:
 //	"<horizontal> <vertical> [speed 1-9]"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
 //	"go <vertical> <horizontal>"   move to this position
+//	"home"   move to the start position of the camera
 //	"?"   tell the position
 // Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second> <seconds> <kbit/s>":
 // how much later than at the start, and the full delay by the clock of the camera (-1 = not known).
@@ -27,6 +28,7 @@ import (
 
 const (
 	KCmdRotary       = 11002
+	KCmdReset        = 11004
 	KCmdPosition     = 11006
 	KCmdPositionResp = 11007
 	KCmdGoTo         = 11018
@@ -64,6 +66,9 @@ func parseLine(line string) (cmd []byte, stop, ask bool) {
 	var pan uint16
 	if line == "?" {
 		return nil, false, true
+	}
+	if line == "home" {
+		return buildHL(KCmdReset, 3), false, true
 	}
 	if n, _ := fmt.Sscanf(line, "go %d %d", &v, &pan); n == 2 && v <= 180 && pan < 360 {
 		return buildK11018(v, pan, time.Now()), false, true

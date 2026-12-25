@@ -148,8 +148,12 @@ class BridgeCam(RTSPCam):
         items = [i for i in (payload.get("items") or [payload.get("item")]) if isinstance(i, dict)]
         self.places = {**self.places, **{i["index"]: i.get("pan") for i in items if "index" in i}}
         item = (items or [{}])[0]
-        n = payload.get("index", item.get("index"))
-        if payload.get("function") == "Home" or (str(payload.get("action", "")).lower() == "go" and isinstance(n, int)):
+        n, action = payload.get("index", item.get("index")), str(payload.get("action", "")).lower()
+        if any(i.get("index") == -1 and i.get("pan") is not None for i in items):               # the user saved Home in Protect
+            await self._tell(self.args.control_url, {"new_home": self.places[-1]})
+        elif action in ("set", "save") and (n == -1 or payload.get("function") == "Home"):       # no numbers: the view of now
+            return await self._tell(self.args.control_url, {"new_home": None})
+        if (payload.get("function") == "Home" and action in ("", "go")) or (action == "go" and isinstance(n, int)):
             home = payload.get("function") == "Home" or n < 0                      # -1 = Home in Protect
             await self._tell(self.args.control_url, {"spot": 0 if home else n, "home": home, "place": self.places.get(-1 if home else n)})
 

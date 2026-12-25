@@ -176,7 +176,7 @@ For the Solar Cam Pan. Some parts also work on other models. The commands come f
   comes a little late.
 - **Address of the floodlight:** normally the same as the camera, with a different port. You can give it its own address, from the router or typed.
 - **Battery level** is on the camera page. The app asks Wyze each 15 minutes.
-- **Saved positions:** save them in the Wyze app. They show as buttons here. The first one is **Home** in Protect.
+- **Saved positions:** save them in the Wyze app. They show as buttons here.
 - **Two-way talk (test):** off at first. It adds the talk button in Protect and sends your voice to the camera. It is not known if the camera plays it.
 
 ## CPU use
@@ -230,7 +230,7 @@ The server cuts out a part of the picture and enlarges it, 4 times at most. This
   picture in this app (click only). On a camera with no motor, a click zooms in 2 times at that point. The buttons show only for PTZ models.
 - **Follow a person:** turn it on with the tracking button in Protect, or in the camera settings. The zoomed picture follows the person. A motor turns
   only when the person is near the edge of the full picture. After 8 seconds with no person, the full picture comes back. After 30 seconds, a camera
-  with a motor goes to the last preset, or to its first saved position.
+  with a motor goes to the last preset, or to its home position.
 - While tracking is on, this server looks for people all the time, whatever you set in *Who finds them*. It works only while the camera is live, and it
   also changes the recordings.
 - The camera page shows if detection works, what it found last, and if Protect ignores people.
@@ -241,6 +241,9 @@ The server cuts out a part of the picture and enlarges it, 4 times at most. This
 ## Presets
 
 - **In Protect:** open the presets of the camera in live view. Move the camera, then add a preset. **Home** is also a preset.
+- **Home:** move the camera, then push **Set this view as home**, or set the home position in Protect. The last change is used in both. With no home
+  position, a camera on the local path goes to its own start position, and a Solar Cam Pan to the first position from the Wyze app.
+- **Go home after** (Picture tab): the camera goes home if you do not move it for this time. It works while the camera is live.
 - **In this app:** push **Save this view as a preset** on the camera page. The two lists are separate.
 - A preset saves the digital zoom exactly. The view stays until you move it. After tracking, the camera goes back to the last preset.
 - **Cam Pan v3 on the local path:** the camera tells its position, so a preset is exact, also after you move the camera in the Wyze app.

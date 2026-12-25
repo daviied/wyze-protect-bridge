@@ -77,6 +77,7 @@ SETTLE = 5               # seconds until the motor is at a saved position
 class Camera:
     lessons = {}                                            # moves that can show the direction of the positions
     at = None                                               # position of the motor, if the camera tells it (local path)
+    away = False                                            # the user moved the camera away from the home position
     drive = place = None                                    # motor direction and its start time; the last preset
     checked, blocked = 0, False                             # last AI check; Protect does not want people
 
@@ -226,7 +227,7 @@ class Camera:
             return
         self._learn()
         old = self.lessons
-        if action == "set-position":
+        if action in ("set-position", "go-home"):
             self.lessons = {a: {"end": now} for a in "vh"}
         elif action == "move-position":
             self.lessons = {a: {**x, "end": min(x["end"], now)} for a, x in old.items()}
@@ -318,7 +319,7 @@ class Camera:
 
     def by_user(self):
         """The user has control: stop to follow a person for some time."""
-        self.manual, self.followed, self.who = time.time(), 0, None
+        self.manual, self.followed, self.who, self.away = time.time(), 0, None, True
         if self.pulse and not self.pulse.done():
             self.pulse.cancel()
             self.ptz("stop-move-position", {}, False)         # now, not later: a late stop would end the next move
@@ -361,19 +362,19 @@ class Camera:
             self.cfg.save()
         return int(n)
 
-    def to_place(self, n):
+    def to_place(self, n, wake=True):
         """False = this place is not known."""
         p = self.c["places"].get(str(n))
         if not p:
             return False
         self.by_user()
         self.place = n
-        if self.digital:
+        if wake and (self.digital or self.has_ptz):
             self.wake()
+        if self.digital:
             self.out.zoom.aim(*p["view"], rest=True)
         if self.has_ptz and ("turned" in p or "at" in p):
-            self.wake()
-            self.pulse = self.loop.create_task(self._turn_to(p))
+            self.pulse = self.loop.create_task(self._turn_to(p, wake))
         return True
 
     async def _turn_to(self, p, wake=True):
@@ -416,7 +417,9 @@ class Camera:
     def preset(self, d):
         """The presets in this app."""
         items = list(self.c["presets"])
-        if "name" in d:
+        if "home" in d:
+            self.set_home(self.here()) if d["home"] == "set" else self.go_home()
+        elif "name" in d:
             name = str(d["name"]).strip()[:30] or f"Preset {len(items) + 1}"
             items = [p for p in items if p["name"] != name][:30] + [{"name": name, "place": self.here()}]
         elif "delete" in d:
@@ -479,12 +482,31 @@ class Camera:
         if self.has_ptz and (dx or dy) and (not self.pulse or self.pulse.done()) and now - self.pulse_end > TRACK_WAIT:
             self.pulse = self.loop.create_task(self._pulse(dx * .8, dy * .8, False))
 
-    def go_home(self):
-        self.by_user()
-        self.out.zoom.home()
-        self.place = None
-        if self.spots:
-            self.go_to(0)
+    def set_home(self, n, protect=None):
+        self.c["home"] = n
+        self.c["home_protect"] = protect or self.c["home_protect"]
+        self.cfg.save()
+
+    def home_from(self, protect):
+        """Protect sends its home position again at each connection. Use it only if it is new."""
+        if str(protect) in self.c["places"] and protect != self.c["home_protect"]:
+            self.set_home(protect, protect)
+            log.info("%s: new home position from Protect", self.c["name"])
+
+    def go_home(self, wake=True, protect=None):
+        """The home position of the user. If there is none: the first position from the Wyze app, or the start position of the camera.
+
+        protect: the home position in Protect. The last change wins, here or in Protect."""
+        self.home_from(protect)
+        if not self.to_place(self.c["home"], wake):
+            self.by_user()
+            self.out.zoom.home()
+            self.place = None
+            if self.spots:
+                self.go_to(0, wake)
+            elif self.path == "local":
+                self.ptz("go-home", {}, wake)
+        self.away = False
 
     @property
     def ready(self):
@@ -562,11 +584,14 @@ class Camera:
         self.reason = self.want(now)
         if self.followed and now - self.followed > TRACK_HOME:
             self.followed, self.who = 0, None
-            p = self.c["places"].get(str(self.place))
+            p = self.c["places"].get(str(self.place)) or self.c["places"].get(str(self.c["home"]))
             if p and self.has_ptz and self.out.live:
                 self.pulse = self.loop.create_task(self._turn_to(p, False))
             elif self.spots and self.path == "lake" and self.out.live:
                 self.go_to(0, False)
+        if self.away and self.c["home_after"] and not self.followed and self.out.live and now - self.manual > self.c["home_after"] * 60:
+            log.info("%s: back to the home position", self.c["name"])
+            self.go_home(False)
         if self.reason == "sleep":
             self.fails = self.retry_at = 0
             self.ptz_cmd = None
@@ -785,6 +810,6 @@ class Camera:
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(), "lost": round(100 * self.out.lost), "waits": round(getattr(self.session, "waits", 0), 1),
                 "late": getattr(self.session, "late", 0), "kbit": round(getattr(self.session, "kbit", 0)), "rate": round(getattr(self.session, "rate", 0) or getattr(self.session, "speed", 0)), "real": getattr(self.session, "real", -1),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
-                "presets": [p["name"] for p in self.c["presets"]],
+                "presets": [p["name"] for p in self.c["presets"]], "home": str(self.c["home"]) in self.c["places"],
                 "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,
                        "blocked": self.blocked, "follows": time.time() - self.followed < 2}}

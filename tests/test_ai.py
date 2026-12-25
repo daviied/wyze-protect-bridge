@@ -258,6 +258,24 @@ async def flow(main, cfg, ctx, tmp):
             await until(there, 8, "preset")
             assert abs(vc.session.x - x) < 0.25 * (far - x)
 
+            # Home: saved in Protect, then used by Protect, also for a new connection
+            home = await where()
+            await con.send("Preset", {"action": "config", "items": [{"index": -1, "name": "Home", "pan": home["pan"], "tilt": 0, "zoom": home["zoom"], "focus": 0}]})
+
+            async def saved():
+                return cfg.camera(cid)["home"] == home["pan"] and (await cam())["status"]["home"]
+            await until(saved, 5, "home from Protect")
+            hx = vc.session.x
+            await con.send("Zoom", {"action": "direct", "position": 0, "speed": 1000}, False)
+            await con.send("ContinuousMove", {"x": 750, "y": 0, "z": 0}, False)
+            await asyncio.sleep(1)
+            await con.send("ContinuousMove", {"x": 0, "y": 0, "z": 0}, False)
+            await until(away, 5, "away from home")
+            far = vc.session.x
+            await con.send("Preset", {"action": "go", "index": -1, "speed": 1000}, False)
+            await until(there, 8, "home")
+            assert abs(vc.session.x - hx) < 0.25 * (far - hx)
+
             # tracking from Protect. A second connection with the same values does not replace a change made in the app.
             follow = {"zones": {}, "enablePTZAutoTracking": {"objectTypes": ["person"], "allowZoom": True, "presetName": "Home"}}
             await con.send("ChangeSmartDetectSettings", follow)
@@ -275,7 +293,7 @@ async def flow(main, cfg, ctx, tmp):
             await con.send("ChangeSmartDetectSettings", follow)
             await asyncio.sleep(0.5)
             assert vc.c["track"]["on"] is False
-            vc.go_home()
+            vc.zoom_to(0)
             vc.walk_at = 0                                    # the person leaves
 
             async def quiet():
@@ -405,7 +423,7 @@ async def flow(main, cfg, ctx, tmp):
                 mp.setattr(type(vc), "has_light", True)
                 mp.setattr(type(vc), "can_talk", True)
                 mp.setattr(type(vc), "light", light)
-                mp.setattr(type(vc), "go_to", lambda self, n: seen["go"].append(n))
+                mp.setattr(type(vc), "go_to", lambda self, n, wake=True: seen["go"].append(n))
                 mp.setattr(vc, "spots", [{}] * 3)
                 mp.setattr(type(vc), "speak", lambda self, part: seen["pcm"].append(part))
                 await call("PUT", f"cameras/{cid}", {"unifi_model": "auto"})
@@ -426,6 +444,7 @@ async def flow(main, cfg, ctx, tmp):
                     back = [m["payload"] for m in con.msgs[n:] if m["functionName"] == "ChangeIspSettings" and m["payload"].get("spotlightDuration") == 30]
                     return cfg.camera(cid)["color"] == {"on": True, "seconds": 30} and back and back[-1]["colorNightVision"] == 1
                 await until(color, 8, "color night vision")
+                vc.c["home"] = None                           # no home position: the first position from the Wyze app
                 await con.send("Preset", {"action": "go", "index": -1}, False)
                 await con.send("Preset", {"action": "go", "index": 2}, False)
                 await con.send("ChangeTalkbackSettings", {"bindPort": 17004, "typeFmt": "aac"})
