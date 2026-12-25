@@ -132,6 +132,7 @@ function notes(c) {
     s?.damaged > 2 && note(`${s.damaged}% of the pictures from Blink have lost data. The app hides them. Move the camera nearer to the Wi-Fi router.`, 'warn'),
     s && !s.stream_ok && note('The Protect stream is starting.')].filter(Boolean);
 }
+const DELAY = 'If the Wi-Fi is not steady, pictures wait for regular movement: not at all, 0.4 s at most, or 1 s at most.';
 /* Equal numbers give the smoothest movement: 20 pictures/s shown at 15 make each third step a double one */
 function best(c, e) {
   const r = c.status?.rate, f = [10, 15, 20, 25, 30].find(x => Math.abs(x - r) <= 1);
@@ -141,7 +142,7 @@ function facts(c) {
   const s = c.status;
   return [['Model', c.model_name], ['Protect', c.unifi ? (c.unifi === 'connected' ? 'Connected' + (c.unifi_now ? ` as ${c.unifi_now}` : '') : SHORT[c.unifi][0]) : 'Third-party camera (ONVIF)'],
     ['Address', c.address], c.lamp_state && ['Light', LAMP[c.lamp_state][0].toUpperCase() + LAMP[c.lamp_state].split('.')[0].slice(1) + (c.lamp_own && c.lamp_address ? ` (${c.lamp_address})` : '')],
-    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.real >= 0 ? `, ${s.real} s delay` : s.late >= .5 ? `, ${s.late} s late` : '')], s && c.unifi === 'connected' && ['To Protect', [c.queue >= .3 ? `${c.queue} s of video waits` : 'No video waits', s.lost > 2 && `${s.lost}% of the pictures lost`].filter(Boolean).join(', ')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
+    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.real >= 0 ? `, ${s.real} s delay` : s.late >= .5 ? `, ${s.late} s late` : '')], s?.state === 'live' && s.waits > 0 && ['Waits here', `${s.waits} s, for regular movement`], s && c.unifi === 'connected' && ['To Protect', [c.queue >= .3 ? `${c.queue} s of video waits` : 'No video waits', s.lost > 2 && `${s.lost}% of the pictures lost`].filter(Boolean).join(', ')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
     .filter(x => x && x[1]).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]);
 }
 const accounts = () => S.account.ready || S.blink.ready;
@@ -341,7 +342,8 @@ function cam() {
           pick('Camera quality', e.source, [['360p', '360p (least power)'], ['SD', 'SD'], ['HD', 'HD'], ['2k', '2K']], set('source'))),
         el('div.two', {}, pick('Protect resolution', e.height, [[360, '360p'], [720, '720p'], [1080, '1080p'], [1296, '2K']], set('height', 1)), pick('Frames per second', e.fps, [5, 10, 15, 20, 25, 30].map(x => [x, x]), set('fps', 1)),
           number('Bitrate', e.bitrate, set('bitrate', 1), {min: 200, max: 12000, step: 100, unit: 'kbit/s'}), pick('Video compression', e.encoder, [['fast', 'Low CPU (normal)'], ['good', 'Better at low bitrates, more CPU']], set('encoder')),
-          e.height >= 1080 && pick('Second stream', e.small, [[720, '720p (good picture)'], [360, '360p (less CPU)']], set('small', 1), 'Protect shows it at medium and low quality.')),
+          e.height >= 1080 && pick('Second stream', e.small, [[720, '720p (good picture)'], [360, '360p (less CPU)']], set('small', 1), 'Protect shows it at medium and low quality.'),
+          pick('Delay', e.delay, [['low', 'Lowest delay'], ['auto', 'Balanced (normal)'], ['smooth', 'Smoothest movement']], set('delay'), DELAY)),
         best(c, e),
         note('If you change the resolution or the frame rate, remove the camera from Protect and adopt it again.')),
       sec('Sound', '', check('Sound', e.sound, set('sound'), 'Also records sound. In some places, the law requires that people agree to this.'),

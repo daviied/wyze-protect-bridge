@@ -6,7 +6,7 @@ import asyncio, json, logging, os, queue, re, socket, subprocess, tempfile, thre
 
 import numpy as np
 
-from .video import FAST, RAW, kill, newest, read_exact, spawn
+from .video import FAST, RAW, Paced, kill, read_exact, spawn
 
 log = logging.getLogger("sources")
 STEPS = {"left": "1 0", "right": "2 0", "up": "0 1", "down": "0 2"}
@@ -18,7 +18,7 @@ def clean_error(text):
     return re.sub(r"\b\w+:(//|https?)\S+", "(source)", text)[:200]
 
 
-class Decoded:
+class Decoded(Paced):
     """A session whose video comes from ffmpeg."""
 
     def __init__(self, source, w, h, on_frame, hide_logo=False, hear=None):
@@ -59,7 +59,7 @@ class Decoded:
                 self.first = time.time()
                 self.begun()
             return f
-        newest(read, lambda f: self.on_frame(self, f))
+        self.paced(read)
 
     def begun(self):
         """The first picture is here."""

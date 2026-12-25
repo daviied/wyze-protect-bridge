@@ -9,8 +9,9 @@ from .unifi_models import BUILD, choose, details, remember
 
 log = logging.getLogger("unifi")
 # aresample gives each sound frame an exact time. The browser player of Protect does not start if frames overlap.
+# Each picture must wait for the sound of the same time, up to 0.15 s. With the sound a little later, it does not wait.
 # Do not add max_interleave_delta here: FLV stops if a picture is written before the first sound, which starts below zero.
-COPY = ("-c:v copy -c:a aac -b:a 32k -ar 16000 -af aresample=async=100:min_hard_comp=1.0 -flush_packets 1")
+COPY = ("-c:v copy -c:a aac -b:a 32k -ar 16000 -af aresample=async=100:min_hard_comp=1.0,asetpts=PTS+0.18/TB -flush_packets 1")
 STATES = (("Waiting for Protect", "adopt"), ("rejected the adoption token", "rejected"), ("Creating ws connection", "connecting"),
           ("was closed", "connecting"), ("Processing [", "connected"))
 

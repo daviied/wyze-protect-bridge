@@ -22,6 +22,7 @@ FIRST_FRAME = 45          # a sleeping camera needs some seconds before video st
 TOLD = 30                 # seconds that a result of the Wyze AI is used
 MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last trigger
 OUTPUT_KEYS = ("height", "small", "fps", "bitrate", "sound", "protocol", "encoder")
+WAITS = {"low": 0, "auto": .4, "smooth": 1}      # seconds that a picture can wait, so that the movement is regular
 WALK = 10                 # seconds that the person in the virtual camera walks
 
 
@@ -573,6 +574,7 @@ class Camera:
         out, c = self.out, self.c
         try:
             s = await self.open()
+            s.most = WAITS[self.c["delay"]]
             if self.want(time.time()) == "sleep" or self.out is not out or not out.running or self.source_changed(c):
                 return self.dispose(s)
             if self.session:
@@ -705,6 +707,9 @@ class Camera:
 
     async def update(self, c):
         old, self.c = self.c, c
+        for s in (self.session, self.next):
+            if s:
+                s.most = WAITS[c["delay"]]                    # no new connection is necessary
         if c["track"]["on"] and not old["track"]["on"]:
             self.manual = 0                                   # start immediately
         if self.source_changed(old):
@@ -749,7 +754,7 @@ class Camera:
         return {"state": state, "reason": self.reason, "motion": self.flag, "error": self.error,
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
                 "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
-                "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(), "lost": round(100 * self.out.lost),
+                "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(), "lost": round(100 * self.out.lost), "waits": round(getattr(self.session, "waits", 0), 1),
                 "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0)), "real": getattr(self.session, "real", -1),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
                 "presets": [p["name"] for p in self.c["presets"]],

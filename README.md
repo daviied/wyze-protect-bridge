@@ -270,7 +270,7 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - Protect shows the full stream only at its high quality. Medium and low quality use the **Second stream** (720p, or 360p for less CPU).
 - For the smoothest movement, use the same number of pictures per second as the camera. The Quality tab tells you the number.
 - The Wi-Fi can bring the pictures in groups. The app then waits up to 0.4 s, so that the movement is regular. If the Wi-Fi is steady,
-  it does not wait.
+  it does not wait. **Quality → Delay** changes this: *Lowest delay* never waits, *Smoothest movement* waits up to 1 s.
 - **To Protect** on the camera page shows the part between this app and the UniFi console. *Video waits*: the network or the console is
   too slow. *Pictures lost*: the CPU of the server is too busy. The app then leaves out pictures, so that the video stays on time.
 - Each camera uses CPU all the time for its stream. For less load, use 720p and 10 frames per second.

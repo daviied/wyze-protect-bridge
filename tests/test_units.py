@@ -760,7 +760,8 @@ def test_encoder_pause(tmp_path, monkeypatch):
         server.terminate()
 
 
-def test_groups_of_pictures():
+@pytest.mark.parametrize("most", (0, .4))
+def test_groups_of_pictures(most):
     """The network brings 5 pictures together. The app shows each one at its regular time."""
     shown, start = [], time.monotonic()
 
@@ -769,7 +770,11 @@ def test_groups_of_pictures():
         if k:
             time.sleep(max(0, start + (k + 4) // 5 * .15 - time.monotonic()))       # 33 pictures per second
         return k
-    video.newest(read, lambda f: shown.append((f, time.monotonic())))
+    waits = []
+    video.newest(read, lambda f: shown.append((f, time.monotonic())), lambda: most, waits.append)
+    if not most:
+        assert max(waits) == 0 and max(t - start - f * .03 for f, t in shown if f > 40) < .2
+        return
     late = [(f, t) for f, t in shown if f > 40]
     steps = [b[1] - a[1] for a, b in zip(late, late[1:-3])]
     assert len(late) > 55 and max(steps) < .08
@@ -781,3 +786,39 @@ def test_second_stream():
     assert second(CAMERA) == (1280, 720, 1500) and second({**CAMERA, "small": 360}) == (640, 360, 500)
     assert second({**CAMERA, "height": 720}) == (640, 360, 500) and second({**CAMERA, "bitrate": 800}) == (1280, 720, 500)
     assert second({**CAMERA, "bitrate": 300})[2] == 300
+
+
+def test_next_picture():
+    """The encoder takes a picture when it comes. If the camera sends too many, it leaves out some."""
+    import threading
+    from types import SimpleNamespace as N
+
+    def run(camera, fps, secs=2):
+        out = video.Output.__new__(video.Output)
+        out.fps, out.count, out.fresh, out.slot, out.t = fps, 0, threading.Condition(), b"x", time.time()
+        start, n, seen, got, stop = time.monotonic(), 0, 0, [], N(on=True)
+
+        def feed():
+            k = 0
+            while stop.on:
+                k += 1
+                time.sleep(max(0, start + k / camera - time.monotonic()))
+                with out.fresh:
+                    out.count += 1
+                    out.t = time.time()
+                    out.fresh.notify_all()
+        t = threading.Thread(target=feed)
+        t.start()
+        while time.monotonic() - start < secs:
+            n, new = out._next(start, n, seen)
+            got.append((n, new - seen, time.monotonic() - start))
+            seen = new
+        stop.on = False
+        t.join()
+        assert all(b[0] > a[0] for a, b in zip(got, got[1:])) and all(abs(t - n / fps) < 1.1 / fps for n, _, t in got)
+        return got
+    same = run(20, 20)
+    assert 37 < len(same) < 42 and all(k == 1 for _, k, _ in same)                 # each picture one time
+    assert 27 < len(run(30, 15)) < 33 and 28 < len(run(20, 15)) < 33               # not more than the user wants
+    assert 27 < len(run(15, 20)) < 33                                              # no picture two times
+    assert len(run(2, 20)) > 15                                                    # a slow camera: the stream does not stop

@@ -97,13 +97,14 @@ class Motion:
 class Pace:
     """Finds the regular time of each picture from the times of arrival, and how long to wait so that late pictures are not too late."""
 
-    MOST, KEEP = 0.4, 8                           # seconds: the longest wait, and the time to remember a late picture
+    KEEP = 8                                      # seconds to remember a late picture
 
-    def __init__(self):
+    def __init__(self, most):
+        self.most = most                          # gives the longest wait, in seconds
         self.t, self.step, self.wait, self.late, self.n = None, 0.05, 0, [], 0
 
     def due(self, now):
-        if self.t is None or abs(now - self.t - self.step) > 1:                # the start, or a long stop
+        if self.t is None or abs(now - self.t - self.step) > 1.5:              # the start, or a long stop
             self.t, self.n, self.late = now, 0, []
         else:
             self.n += 1
@@ -112,15 +113,15 @@ class Pace:
             self.t += self.step + fast * error
             self.step = min(0.25, max(0.015, self.step + fast * fast / 2 * error))
         self.late = [x for x in self.late if now - x[0] < self.KEEP] + [(now, now - self.t)]
-        want = min(self.MOST, max(0, max(x[1] for x in self.late)))
+        want = min(self.most(), max(0, max(x[1] for x in self.late)))
         self.wait = want if want > self.wait else self.wait + (want - self.wait) * 0.02      # longer at once, shorter slowly
         return self.t + self.wait
 
 
-def newest(read, show):
+def newest(read, show, most=lambda: .4, tell=lambda wait: None):
     """Show each picture at its regular time. The network brings them in groups. If the server is too slow, show only the newest one:
     pictures must not stay in a queue, because the video then comes later and later."""
-    new, ready, pace = [], threading.Condition(), Pace()
+    new, ready, pace = [], threading.Condition(), Pace(most)
 
     def run():
         more = True
@@ -131,7 +132,8 @@ def newest(read, show):
                 more = None
             with ready:
                 new.append((pace.due(time.monotonic()) if more else 0, more))                # None = the end, after the last picture
-                del new[:-20]
+                del new[:-24]
+                tell(pace.wait)
                 ready.notify()
     threading.Thread(target=run, daemon=True).start()
     while True:
@@ -152,7 +154,16 @@ def newest(read, show):
         show(f)
 
 
-class Session:
+class Paced:
+    """The part that all sessions have: how long pictures can wait for regular movement (seconds), and how long they wait now."""
+
+    most, waits = 0.4, 0
+
+    def paced(self, read):
+        newest(read, lambda f: self.on_frame(self, f), lambda: self.most, lambda w: setattr(self, "waits", w))
+
+
+class Session(Paced):
     """One live connection to the camera."""
 
     def __init__(self, info, w, h, on_frame, hear=None):
@@ -236,7 +247,7 @@ class Session:
                 self.first = self.first or time.time()
                 self.seen += dec is self.dec
             return f
-        newest(read, lambda f: self.on_frame(self, f))
+        self.paced(read)
 
     def close(self):
         with self.lock:
@@ -301,6 +312,7 @@ class Output:
         self.zones = None                         # motion zones from Protect
         self.motion = Motion(cam["sensitivity"])
         self.got, self.stats = [], ""
+        self.count, self.fresh = 0, threading.Condition()      # pictures from the camera
         self.lost = 0                             # part of the pictures (0 to 1) that a busy server could not send
         self.extras(cam)
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -339,6 +351,9 @@ class Output:
             if len(self.got) > 1 and int(now) != int(self.got[-2]):
                 self.stats = f"{self.w}x{self.h}   {(len(self.got) - 1) / (now - self.got[0]):.0f} fps   {self.rate / 1000:.1f} Mbit/s"
         self.slot, self.full, self.t = self.zoom(data), data, time.time()
+        with self.fresh:
+            self.count += 1
+            self.fresh.notify_all()
         if zones := self.motion.check(data, self.w, self.h, zones=self.zones):
             self.on_motion(zones)
 
@@ -374,6 +389,17 @@ class Output:
                   if audio is not None else []), "-filter_complex", gpu.split(w, h) if chip else f"[0:v]split[a][b];[b]scale={w}:{h}:flags=fast_bilinear[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", rate, "sub")]
 
+    def _next(self, start, n, seen):
+        """Wait for the next picture and give its number. Send it when it comes: a fixed clock adds a wait, and shows some pictures two times."""
+        while True:
+            end = start + (n + (2 if self.live else 1)) / self.fps           # no new picture: send the last one again
+            with self.fresh:
+                self.fresh.wait_for(lambda: self.count != seen, max(0, end - time.monotonic()))
+                new, seen = self.count != seen, self.count
+            early = n + 1 - (time.monotonic() - start) * self.fps
+            if not new or early < .6:                                         # if not, the camera sends more than the user wants
+                return n + 1 + max(0, int(.4 - early)), seen
+
     def _guard(self, p):
         """Stop an encoder that takes no picture for a long time. Then _run starts a new one."""
         while p.poll() is None and self.running:
@@ -393,12 +419,13 @@ class Output:
             p = spawn(self._cmd(hear, chip), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
             if self.track:
                 os.close(hear)
-            start, n, heard, last, sent, rest = time.monotonic(), 0, 0, 0, 0, b""          # n = the number of the picture, by the clock
+            start, n, heard, last, lost, seen, rest = time.monotonic(), 0, 0, 0, 0, self.count, b""      # n = the number of the picture, by the clock
             self.beat = start
             threading.Thread(target=self._guard, args=(p,), daemon=True).start()
             try:
                 p.stdin.write(struct.pack("<4sHH4sHHIIQ", b"DKIF", 0, 32, b"I420", self.w, self.h, self.fps, 1, 0))
                 while self.running and chip is gpu.chip():     # or the user changed the setting
+                    begin = time.monotonic()
                     if self.track:                            # sound for the same time as the pictures, so both stay together
                         want = Sound.RATE * (n + 1) // self.fps
                         rest += self.sound.take(want - heard)
@@ -410,14 +437,13 @@ class Output:
                     f = self.current()
                     p.stdin.write(struct.pack("<IQ", len(f), n))
                     p.stdin.write(f)
-                    sent += 1
                     self.beat = time.monotonic()
+                    lost += max(0, int((self.beat - begin) * self.fps) - 1)
                     if n - last >= 5 * self.fps:
-                        self.lost, last, sent = max(0, 1 - sent / (n - last)), n, 0
+                        self.lost, last, lost = min(1, lost / (n - last)), n, 0
                     if time.monotonic() - start > 3:
                         self.ok = time.time()
-                    n = max(n + 1, int((time.monotonic() - start) * self.fps))
-                    time.sleep(max(0, start + n / self.fps - time.monotonic()))
+                    n, seen = self._next(start, n, seen)
             except Exception as e:                            # this thread must never end, because Protect then gets no video
                 log.warning("encoder stopped, restart (%s)", type(e).__name__)
                 if chip and self.running:

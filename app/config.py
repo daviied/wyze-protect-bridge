@@ -47,7 +47,7 @@ CAMERA = {
     "ip": "", "vmac": "", "mode": "motion",
     "day_source": "fixed", "day_start": "07:00", "day_end": "19:00", "windows": [],
     "hold": 45, "max_clip": 300, "wake_on_view": True, "view_time": 120,
-    "sensitivity": 50, "source": "HD", "height": 1080, "small": 720, "fps": 15, "bitrate": 3000,
+    "sensitivity": 50, "source": "HD", "height": 1080, "small": 720, "delay": "auto", "fps": 15, "bitrate": 3000,
 }
 
 
@@ -108,7 +108,7 @@ def clean_camera(old, new):
         if k in new:
             c[k] = str(ipaddress.IPv4Address(new[k].strip())) if new[k].strip() else ""
     for k, allowed in (("mode", MODES), ("source", SOURCES), ("day_source", ("fixed", "sun")),
-                       ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi")), ("unifi_model", ("auto", *MODELS)), ("zoom", ("auto", "on", "off")), ("ai_model", ("tiny", "nano")), ("encoder", ("fast", "good")), ("ai_source", ("always", "motion", "wyze"))):
+                       ("path", ("auto", *PATHS)), ("protocol", ("onvif", "unifi")), ("unifi_model", ("auto", *MODELS)), ("zoom", ("auto", "on", "off")), ("ai_model", ("tiny", "nano")), ("encoder", ("fast", "good")), ("delay", ("low", "auto", "smooth")), ("ai_source", ("always", "motion", "wyze"))):
         if k in new:
             if new[k] not in allowed:
                 raise ValueError(f"Bad {k}")
