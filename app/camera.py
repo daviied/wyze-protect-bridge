@@ -72,6 +72,7 @@ SETTLE = 5               # seconds until the motor is at a saved position
 
 
 class Camera:
+    lessons = {}                                            # moves that can show the direction of the positions
     at = None                                               # position of the motor, if the camera tells it (local path)
     drive = place = None                                    # motor direction and its start time; the last preset
     checked, blocked = 0, False                             # last AI check; Protect does not want people
@@ -179,6 +180,7 @@ class Camera:
             self.turn = None
         if self.session and self.session.first:
             self._count(action, params)
+            self._watch(action, params)
             if self.path == "local" and action == "move-position":
                 self.turn = self.loop.create_task(self._hold(msg))
             else:
@@ -201,6 +203,33 @@ class Camera:
         if m != self.c["motor"]:
             self.c["motor"] = m
             self.cfg.save()
+
+    def _watch(self, action, params):
+        """The numbers of the position do not have the same direction on each camera. The buttons are always correct, so learn from them."""
+        s, now = self.session, time.time()
+        if self.path != "local" or not getattr(s, "at", None):
+            return
+        self._learn()
+        old = self.lessons
+        if action == "set-position":
+            self.lessons = {a: {"end": now} for a in "vh"}
+        elif action == "move-position":
+            axis, sign = {"left": ("h", -1), "right": ("h", 1), "up": ("v", -1), "down": ("v", 1)}[params["direction"]]
+            sure = s.at_time > old.get(axis, {}).get("end", 0) + 1          # the position is not from before the last move
+            self.lessons = {**old, axis: {"sign": sign, "from": s.at["vh".index(axis)] if sure else None, "end": now + 10}}
+        else:
+            self.lessons = {a: {**x, "end": min(x["end"], now)} for a, x in old.items()}
+
+    def _learn(self):
+        s = self.session
+        for axis, x in self.lessons.items():
+            if x.get("from") is None or not getattr(s, "at", None) or s.at_time < x["end"] + .5:
+                continue
+            d = s.at["vh".index(axis)] - x.pop("from")
+            if abs(d) >= 3 and self.c["senses"].get(axis) != (sense := x["sign"] * (1 if d > 0 else -1)):
+                self.c["senses"] = {**self.c["senses"], axis: sense}       # 1 = more is right or down
+                self.cfg.save()
+                log.info("%s: learned the motor direction: %s", self.c["name"], self.c["senses"])
 
     async def _hold(self, msg):
         """On the local path: turn until the user lets go, 10 s at most."""
@@ -378,10 +407,15 @@ class Camera:
     async def _pulse(self, dx, dy, wake=True):
         """Move for a time that agrees with the distance, one direction after the other. If the motor has positions, use them."""
         try:
-            if self.c["model"] == "HL_PAN3" and (at := self.motor_at()):      # horizontal: more = left, vertical: more = down
+            if at := self.motor_at():
+                self._learn()
+            senses = self.c["senses"]
+            # If a direction is not known, the slower way below is correct, and shows it.
+            if self.c["model"] == "HL_PAN3" and at and all(a in senses for a, d in (("h", dx), ("v", dy)) if abs(d) >= 0.05):
                 right, down = (1 if self.out.look.direction(d) == d else -1 for d in ("right", "down"))
-                new = max(0, min(180, round(at[0] + dy * down * VIEW[1]))), max(0, min(359, round(at[1] - dx * right * VIEW[0])))
+                new = max(0, min(180, round(at[0] + dy * down * senses.get("v", 0) * VIEW[1]))), max(0, min(359, round(at[1] + dx * right * senses.get("h", 0) * VIEW[0])))
                 if new != at:
+                    log.info("%s: motor from %s to %s", self.c["name"], at, new)
                     self._go(*new, wake)
                     await asyncio.sleep(1)
                 return

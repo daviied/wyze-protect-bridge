@@ -93,10 +93,33 @@ class Motion:
         return [z for z, n in self.hits.items() if n >= 2]
 
 
+class Pace:
+    """Finds the regular time of each picture from the times of arrival, and how long to wait so that late pictures are not too late."""
+
+    MOST, KEEP = 0.4, 8                           # seconds: the longest wait, and the time to remember a late picture
+
+    def __init__(self):
+        self.t, self.step, self.wait, self.late, self.n = None, 0.05, 0, [], 0
+
+    def due(self, now):
+        if self.t is None or abs(now - self.t - self.step) > 1:                # the start, or a long stop
+            self.t, self.n, self.late = now, 0, []
+        else:
+            self.n += 1
+            fast = max(0.04, 1 / (self.n + 1))
+            error = now - self.t - self.step
+            self.t += self.step + fast * error
+            self.step = min(0.25, max(0.015, self.step + fast * fast / 2 * error))
+        self.late = [x for x in self.late if now - x[0] < self.KEEP] + [(now, now - self.t)]
+        want = min(self.MOST, max(0, max(x[1] for x in self.late)))
+        self.wait = want if want > self.wait else self.wait + (want - self.wait) * 0.02      # longer at once, shorter slowly
+        return self.t + self.wait
+
+
 def newest(read, show):
-    """Read all pictures at once, but show only the newest one. If not, each picture that is processed too slowly stays in a queue,
-    and the video comes later and later."""
-    new, ready = [], threading.Condition()
+    """Show each picture at its regular time. The network brings them in groups. If the server is too slow, show only the newest one:
+    pictures must not stay in a queue, because the video then comes later and later."""
+    new, ready, pace = [], threading.Condition(), Pace()
 
     def run():
         more = True
@@ -106,14 +129,23 @@ def newest(read, show):
             except (OSError, ValueError):
                 more = None
             with ready:
-                new[:] = [more] if more or not new else [new[0], None]      # None = the end, after the last picture
+                new.append((pace.due(time.monotonic()) if more else 0, more))                # None = the end, after the last picture
+                del new[:-20]
                 ready.notify()
     threading.Thread(target=run, daemon=True).start()
     while True:
         with ready:
-            while not new:
-                ready.wait()
-            f = new.pop(0)
+            while True:
+                now, end = time.monotonic(), bool(new) and not new[-1][1]
+                if end:
+                    new[:] = new[-2:]
+                    break
+                n = sum(t <= now for t, _ in new)
+                if n:
+                    del new[:n - 1]
+                    break
+                ready.wait(min(t for t, _ in new) - now if new else None)
+            f = new.pop(0)[1]
         if not f:
             return
         show(f)

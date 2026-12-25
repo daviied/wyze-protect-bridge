@@ -263,9 +263,12 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - Usually the first seconds of motion are black, because the camera must wake.
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt works in two ways. Solar Cam Pan and Cam Pan v4 use the commands of the Cam Pan v4. Cam Pan v1, v2, v3 and Pan Pro use the
-  local commands from docker-wyze-bridge. Only simulated cameras were tested. The log shows `no position` if a camera does not tell its position.
+  local commands from docker-wyze-bridge. Only simulated cameras were tested. For a click
+  on the picture, the Cam Pan v3 goes to an exact position. The app learns the direction of these positions from the arrows. The log shows `no position` if a camera does not tell its position.
 - If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
   from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
+- The Wi-Fi can bring the pictures in groups. The app then waits up to 0.4 s, so that the movement is regular. If the Wi-Fi is steady,
+  it does not wait.
 - **To Protect** on the camera page shows the part between this app and the UniFi console. *Video waits*: the network or the console is
   too slow. *Pictures lost*: the CPU of the server is too busy. The app then leaves out pictures, so that the video stays on time.
 - Each camera uses CPU all the time for its stream. For less load, use 720p and 10 frames per second.

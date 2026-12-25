@@ -597,6 +597,27 @@ def test_local_ptz():
         assert (ses.at, ses.late, ses.rate, ses.real) == ((90, 200), 2.5, 14, 3.1)
         gate = cam.here()
         assert cam.c["places"][str(gate)]["at"] == [90, 200] == [*cam.motor_at()]
+        cam.c["pan_time"], cam.lessons = .2, {}
+        for h, v in ((-1, 1), (1, -1)):                                              # two cameras with opposite numbers
+            cam.c["senses"], ses.at, ses.at_time = {}, (90, 200), time.time()
+            cam.lessons = {}
+            cam.center(.9, .25)                                                      # not known: by time, in the correct direction
+            await cam.pulse
+            assert ses.rx.stdin.getvalue().endswith(b"2 0\n0 0\n0 1\n0 0\n")
+            ses.at, ses.at_time = (90 - 9 * v, 200 + 20 * h), time.time() + 1        # the camera tells the new position
+            cam.center(.6, .5)
+            await asyncio.sleep(.1)
+            assert cam.c["senses"] == {"h": h, "v": v} and ses.rx.stdin.getvalue().endswith(b"\ngo %d %d\n" % (90 - 9 * v, 200 + 30 * h))
+            cam.pulse.cancel()
+        ses.at_time = time.time()
+        cam.ptz("move-position", {"direction": "right"})
+        cam.ptz("stop-move-position", {})
+        cam.ptz("move-position", {"direction": "left"})                              # the start is not known: learn nothing
+        cam.ptz("stop-move-position", {})
+        ses.at, ses.at_time = (90, 230), time.time() + 9
+        cam._learn()
+        assert cam.c["senses"] == {"h": 1, "v": -1}
+        cam.c["senses"], cam.lessons, cam.at, ses.at = {"h": -1, "v": 1}, {}, (90, 200), (90, 200)
         cam.center(.9, .25)                                                          # right and up: exact, with no time
         await asyncio.sleep(.1)
         assert ses.rx.stdin.getvalue().endswith(b"\ngo 76 160\n") and cam.here() != gate
@@ -737,3 +758,19 @@ def test_encoder_pause(tmp_path, monkeypatch):
     finally:
         out.close()
         server.terminate()
+
+
+def test_groups_of_pictures():
+    """The network brings 5 pictures together. The app shows each one at its regular time."""
+    shown, start = [], time.monotonic()
+
+    def read(n=iter(range(1, 101))):
+        k = next(n, None)
+        if k:
+            time.sleep(max(0, start + (k + 4) // 5 * .15 - time.monotonic()))       # 33 pictures per second
+        return k
+    video.newest(read, lambda f: shown.append((f, time.monotonic())))
+    late = [(f, t) for f, t in shown if f > 40]
+    steps = [b[1] - a[1] for a, b in zip(late, late[1:-3])]
+    assert len(late) > 55 and max(steps) < .08
+    assert max(t - start - f * .03 for f, t in late) < .35
