@@ -24,6 +24,7 @@ MOTION_FLAG = 15          # seconds that Protect sees "motion" after the last tr
 OUTPUT_KEYS = ("height", "small", "fps", "bitrate", "sound", "protocol", "encoder")
 WAITS = {"low": 0, "auto": .4, "smooth": 1}      # seconds that a picture can wait, so that the movement is regular
 STEADY = {"local": {"speed": 5}}      # for a move by time: the user set the time at this speed
+WEAVE = 0.5                             # seconds for each direction in a diagonal move
 WALK = 10                 # seconds that the person in the virtual camera walks
 
 
@@ -175,7 +176,7 @@ class Camera:
         if wake:
             self.wake()
         if params.get("direction"):
-            params = {**params, "direction": self.out.look.direction(params["direction"])}
+            params = {**params, "direction": self.out.look.direction(self._ways(params["direction"]))}
             if self.path == "local":                          # the other cameras have no known speed value
                 params = {"speed": self.c["ptz_speed"], **params}
         msg = {"cmd": "run_action", "action": f"camera-position::{action}", "params": params}
@@ -183,6 +184,9 @@ class Camera:
             self.turn.cancel()
             self.turn = None
         if self.session and self.session.first:
+            if " " in params.get("direction", "") and self.path == "lake":
+                self.turn = self.loop.create_task(self._weave(msg))
+                return
             self._count(action, params)
             self._watch(action, params)
             if self.path == "local" and action == "move-position":
@@ -190,16 +194,23 @@ class Camera:
             else:
                 self._send_ptz(msg)
         elif wake and action != "stop-move-position":
+            if "direction" in params and self.path == "lake":
+                msg["params"] = {**params, "direction": params["direction"].split()[0]}
             self.ptz_cmd = msg
+
+    def _ways(self, to):
+        """Two directions at the same time are possible only on the local path. The Solar Cam Pan changes between them, see _weave."""
+        d = (to or "").split()
+        return " ".join(sorted(d) if self.path in ("local", "lake", "virtual") else d[:1]) or None
 
     def _count(self, action, params):
         """The motor gives no position. Remember how long it turned after the last saved position."""
         now, m = time.time(), self.c["motor"]
         if self.drive:
             d, start, speed = self.drive
-            axis, sign = {"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}[d]
             turned = list(m["turned"])
-            turned[axis] = round(turned[axis] + sign * min(10 if self.path == "local" else 20, now - start) * speed / 5, 2)
+            for axis, sign in ({"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}[x] for x in d.split()):
+                turned[axis] = round(turned[axis] + sign * min(10 if self.path == "local" else 20, now - start) * speed / 5, 2)
             m = {**m, "turned": turned}
         if action == "set-position":
             m = {"base": [params["horizontal"], params["vertical"]], "turned": [0, 0]}
@@ -218,9 +229,11 @@ class Camera:
         if action == "set-position":
             self.lessons = {a: {"end": now} for a in "vh"}
         elif action == "move-position":
-            axis, sign = {"left": ("h", -1), "right": ("h", 1), "up": ("v", -1), "down": ("v", 1)}[params["direction"]]
-            sure = s.at_time > old.get(axis, {}).get("end", 0) + 1          # the position is not from before the last move
-            self.lessons = {**old, axis: {"sign": sign, "from": s.at["vh".index(axis)] if sure else None, "end": now + 10}}
+            self.lessons = {a: {**x, "end": min(x["end"], now)} for a, x in old.items()}
+            for d in params["direction"].split():
+                axis, sign = {"left": ("h", -1), "right": ("h", 1), "up": ("v", -1), "down": ("v", 1)}[d]
+                sure = s.at_time > old.get(axis, {}).get("end", 0) + 1      # the position is not from before the last move
+                self.lessons[axis] = {"sign": sign, "from": s.at["vh".index(axis)] if sure else None, "end": now + 10}
         else:
             self.lessons = {a: {**x, "end": min(x["end"], now)} for a, x in old.items()}
 
@@ -234,6 +247,17 @@ class Camera:
                 self.c["senses"] = {**self.c["senses"], axis: sense}       # 1 = more is right or down
                 self.cfg.save()
                 log.info("%s: learned the motor direction: %s", self.c["name"], self.c["senses"])
+
+    async def _weave(self, msg):
+        """This motor turns on one axis at a time. For a diagonal, change the direction again and again."""
+        ways = msg["params"]["direction"].split()
+        for n in range(int(20 / WEAVE)):
+            p = {**msg["params"], "direction": ways[n % 2]}
+            self._count("move-position", p)
+            self._send_ptz({**msg, "params": p})
+            await asyncio.sleep(WEAVE)
+        self._count("stop-move-position", {})
+        self._send_ptz({**msg, "action": "camera-position::stop-move-position", "params": {}})
 
     async def _hold(self, msg):
         """On the local path: turn until the user lets go, 10 s at most."""
@@ -283,6 +307,7 @@ class Camera:
     def move(self, to, x, y, z):
         """Pan and tilt with the motor, if there is one. If not, move in the zoomed picture."""
         self.by_user()
+        to = self._ways(to)
         if self.has_ptz and to != self.turning:               # Protect repeats the command while the user holds the control
             self.turning = to
             self.ptz(*(("move-position", {"direction": to, "step": 1000}) if to else ("stop-move-position", {})))
@@ -758,7 +783,7 @@ class Camera:
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
                 "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(), "lost": round(100 * self.out.lost), "waits": round(getattr(self.session, "waits", 0), 1),
-                "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0) or getattr(self.session, "speed", 0)), "real": getattr(self.session, "real", -1),
+                "late": getattr(self.session, "late", 0), "kbit": round(getattr(self.session, "kbit", 0)), "rate": round(getattr(self.session, "rate", 0) or getattr(self.session, "speed", 0)), "real": getattr(self.session, "real", -1),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
                 "presets": [p["name"] for p in self.c["presets"]],
                 "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,

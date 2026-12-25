@@ -80,4 +80,4 @@ class Look:
     def direction(self, d):
         """The user turns the picture, so the motor must go the other way if the picture is mirrored."""
         swap = {**({"left": "right", "right": "left"} if self.c["mirror"] else {}), **({"up": "down", "down": "up"} if self.c["flip"] else {})}
-        return swap.get(d, d)
+        return " ".join(swap.get(x, x) for x in d.split())

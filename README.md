@@ -264,11 +264,13 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - Wyze can limit how frequently it reports motion if you have no Cam Plus plan. While the camera is live, the bridge finds motion itself.
 - Pan/tilt works in two ways. Solar Cam Pan and Cam Pan v4 use the commands of the Cam Pan v4. Cam Pan v1, v2, v3 and Pan Pro use the
   local commands from docker-wyze-bridge. Only simulated cameras were tested. The page of a
-  camera on the local path has the speed of the motor, 1 to 9. For a click on the picture, the Cam Pan v3 goes to an exact position. The app learns the direction of these positions from the arrows. The log shows `no position` if a camera does not tell its position.
+  camera on the local path has the speed of the motor, 1 to 9, and can pan and tilt at the same time. For a click on the picture, the Cam Pan v3 goes to an exact position. The app learns the direction of these positions from the arrows. The log shows `no position` if a camera does not tell its position.
 - If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
   from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
 - Protect shows the full stream only at its high quality. Medium and low quality use the **Second stream** (720p, or 360p for less CPU).
 - Blink: the app finds the end of each picture in the data and decodes it at once. It does not wait for the next picture.
+- Blocks in the picture: look at **From camera** in the status. A low data rate (kbit/s) there is the compression of the camera, and this app cannot repair it. If that rate is good, increase **Bitrate**. The second stream, for medium and low quality in Protect, gets half of it, 3000 kbit/s at most.
+- Solar Cam Pan: it does not tell its position. For an exact preset, save a position in the Wyze app, push its button in this app, then save the preset.
 - For the smoothest movement, use the same number of pictures per second as the camera. The Quality tab tells you the number.
 - The Wi-Fi can bring the pictures in groups. The app then waits up to 0.4 s, so that the movement is regular. If the Wi-Fi is steady,
   it does not wait. **Quality → Delay** changes this: *Lowest delay* never waits, *Smoothest movement* waits up to 1 s.

@@ -6,7 +6,7 @@ package wyze
 //	"<horizontal> <vertical> [speed 1-9]"   1 = left or up, 2 = right or down, 0 = no move. "0 0" stops the motor.
 //	"go <vertical> <horizontal>"   move to this position
 //	"?"   tell the position
-// Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second> <seconds>":
+// Lines on stdout: "ptz: at <vertical> <horizontal>" and "delay: <seconds> <pictures per second> <seconds> <kbit/s>":
 // how much later than at the start, and the full delay by the clock of the camera (-1 = not known).
 //
 // The commands K11000 to K11018 are known from docker-wyze-bridge. K11002 turns the motor of a Cam Pan v3 until it is at its
@@ -170,6 +170,7 @@ func parsePosition(hl []byte) (string, error) {
 
 // meter compares the clock of the camera with the clock here. If pictures come later and later, a queue grows on the way.
 type meter struct {
+	size       int // bytes since the last message
 	last, told time.Time
 	ts, no     uint32
 	n          int
@@ -212,7 +213,10 @@ func (m *meter) watch(p *tutk.Packet) {
 	if p.Channel == tutk.ChannelAudio {
 		return
 	}
+	m.size += len(p.Payload)
+	told := m.told
 	if text, ok := m.add(time.Now(), p.Timestamp, p.FrameNo, tutk.VideoStamp.Load()); ok {
-		fmt.Println(text)
+		fmt.Println(text, int(float64(m.size)/125/time.Since(told).Seconds()))
+		m.size = 0
 	}
 }

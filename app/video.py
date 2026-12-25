@@ -157,10 +157,18 @@ def newest(read, show, most=lambda: .4, tell=lambda pace: None):
 class Paced:
     """The part that all sessions have: how long pictures can wait for regular movement (seconds), and how long they wait now."""
 
-    most, waits, speed = 0.4, 0, 0                # speed: pictures per second
+    most, waits, speed, kbit, taken = 0.4, 0, 0, 0, (0, 0)                # speed: pictures per second
 
     def paced(self, read):
         newest(read, lambda f: self.on_frame(self, f), lambda: self.most, self._measure)
+
+    def weigh(self, size):
+        """The data rate of the camera. A low one is visible as blocks, and no setting of this app can repair that."""
+        start, n = self.taken
+        now = time.monotonic()
+        if start and now - start >= 10:
+            self.kbit, start, n = n / 125 / (now - start), now, 0
+        self.taken = start or now, n + size
 
     def _measure(self, pace):
         self.waits, self.speed = pace.wait, 1 / pace.step if pace.n > 60 else 0
@@ -212,6 +220,7 @@ class Session(Paced):
                 if c != codec:
                     codec = c
                     self._decoder(CODEC[c])
+                self.weigh(n)
                 try:
                     self.dec.stdin.write(data + END[c])
                     self.fed += 1

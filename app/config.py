@@ -15,7 +15,7 @@ def second(c):
     """Width, height and kbit/s of the second stream. Protect uses it for its medium and low quality."""
     if c["height"] < 1080 or c["small"] < 720:
         return 640, 360, min(500, c["bitrate"])
-    return 1280, 720, min(1500, max(500, c["bitrate"] // 2), c["bitrate"])
+    return 1280, 720, min(3000, max(500, c["bitrate"] // 2), c["bitrate"])
 
 
 SOURCES = ("360p", "SD", "HD", "2k")

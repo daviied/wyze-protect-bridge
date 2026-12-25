@@ -195,6 +195,13 @@ async def flow(main, cfg, ctx, tmp):
             await asyncio.sleep(0.3)
             assert vc.session.x > x and vc.session.v == (0, 0)
 
+            await con.send("ContinuousMove", {"x": -500, "y": 400, "z": 0}, False)             # pan and tilt at the same time
+            await asyncio.sleep(0.3)
+            assert vc.session.v == (-1, -1)
+            await con.send("ContinuousMove", {"x": 0, "y": 0, "z": 0}, False)
+            await asyncio.sleep(0.3)
+            assert vc.session.v == (0, 0)
+
             # digital zoom from Protect: a zoom message has no x and y. Motion and AI keep the full picture.
             await con.send("ContinuousMove", {"z": 1000}, False)
             await asyncio.sleep(0.8)

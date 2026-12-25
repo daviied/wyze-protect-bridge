@@ -62,9 +62,12 @@ def duration(s, default):
 
 
 def direction(x, y):
+    """One direction, or two if the user moves diagonally: "left up"."""
     if abs(x) < 0.02 and abs(y) < 0.02:
         return None
-    return ("right" if x > 0 else "left") if abs(x) >= abs(y) else ("up" if y > 0 else "down")
+    both = [(abs(x), "right" if x > 0 else "left"), (abs(y), "up" if y > 0 else "down")]
+    both.sort(key=lambda b: -b[0])                            # the larger one first, for a motor that has one direction at a time
+    return " ".join(d for v, d in both if v >= 0.4 * both[0][0])
 
 
 class Fault(Exception):

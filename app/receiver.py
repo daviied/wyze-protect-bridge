@@ -10,6 +10,29 @@ import base64, json, os, struct, sys, threading, time
 CODECS = {2: 2, 7: 2, 3: 3}
 
 
+def shape(data):
+    """The names in a message, and the values only of a position: the log must not contain private data."""
+    try:
+        d = json.loads(data)
+    except ValueError:
+        return f"{'text' if data[:1].isalnum() else 'data'}, not JSON"
+    out = []
+
+    def walk(x, path):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, f"{path}.{str(k)[:40]}")
+        elif isinstance(x, list):
+            for v in x[:5]:
+                walk(v, path)
+        elif path.endswith((".cmd", ".action", ".event")):
+            out.append(f"{path[1:]}={str(x)[:60]}")
+        else:
+            out.append(path[1:])
+    walk(d, "")
+    return " ".join(dict.fromkeys(out))[:300]
+
+
 def main():
     out = os.fdopen(os.dup(1), "wb", buffering=0)
     os.dup2(2, 1)                       # the native SDK prints to stdout: send that to stderr
@@ -50,6 +73,22 @@ def main():
 
         def on_token_privilege_did_expire(self, c):
             stop.set()
+
+    def watch():
+        """Log each kind of message from the camera one time, to know if it tells its position."""
+        from agora.rtc.local_user_observer import IRTCLocalUserObserver
+        kinds = set()
+
+        class Mail(IRTCLocalUserObserver):
+            def on_stream_message(self, user, uid, stream, data, length):
+                try:
+                    kind = shape(data)
+                    if kind not in kinds and len(kinds) < 20:
+                        kinds.add(kind)
+                        note(f"message from the camera: {kind}")
+                except Exception:                                 # a callback of the native SDK must not fail
+                    pass
+        conn.register_local_user_observer(Mail())
 
     class Video(IVideoEncodedFrameObserver):
         def on_encoded_video_frame(self, uid, buf, length, info):
@@ -101,6 +140,10 @@ def main():
     conn.register_video_encoded_frame_observer(video)
     conn.local_user.subscribe_all_video(VideoSubscriptionOptions(
         type=VideoStreamType.VIDEO_STREAM_HIGH, encodedFrameOnly=True))
+    try:
+        watch()
+    except Exception as e:                  # the video must continue
+        note(f"messages are not possible: {type(e).__name__}")
     if s.get("sound"):
         try:
             listen()

@@ -96,6 +96,7 @@ def test_motion():
 def test_onvif_values():
     assert duration("PT1M30S", 5) == 90 and duration("bad", 5) == 5
     assert [direction(*p) for p in ((1, 0), (-.5, .1), (0, 1), (.1, -1), (0, 0))] == ["right", "left", "up", "down", None]
+    assert [direction(*p) for p in ((.7, .7), (-1, .5), (.5, -1), (1, .3))] == ["right up", "left up", "down right", "right"]
 
 
 def test_config(tmp_path):
@@ -201,7 +202,7 @@ def test_look():
     assert (abs(run(times=2, denoise=100)[0] - y) <= 1).all()
     assert clean({"brightness": 500, "flip": 1, "zoom": 3}) == {**NEUTRAL, "brightness": 100, "flip": True}
     m = Look({"mirror": 1}, w, h)
-    assert m.box([100, 200, 50, 60]) == [850, 200, 50, 60] and m.direction("left") == "right" and m.direction("up") == "up"
+    assert m.box([100, 200, 50, 60]) == [850, 200, 50, 60] and m.direction("left") == "right" and m.direction("up") == "up" and m.direction("left up") == "right up"
 
 
 def test_zoom():
@@ -369,6 +370,14 @@ def test_presets(monkeypatch):
         cam.move("up", 0, 1, 0)
         await asyncio.sleep(.2)
         cam.move(None, 0, 0, 0)
+        # A diagonal: this motor changes between the two directions. The app counts both.
+        t, n = list(cam.c["motor"]["turned"]), len(sent)
+        cam.move("right down", 1, -1, 0)
+        await asyncio.sleep(1.2)
+        cam.move(None, 0, 0, 0)
+        assert sent[n:] == [("move-position", "down"), ("move-position", "right"), ("move-position", "down"), ("stop-move-position", None)]
+        a, b = (new - old for new, old in zip(cam.c["motor"]["turned"], t))
+        assert .4 < abs(a) < .65 and .55 < abs(b) < .9
         sent.clear()
         assert cam.to_place(door)
         await cam.pulse                                                            # first the saved position, then the same turn as before
@@ -591,7 +600,12 @@ def test_local_ptz():
         assert ses.rx.stdin.getvalue().endswith(b"0 0\n1 0 9\n0 0\n")
         cam.ptz("move-position", {"direction": "left", "speed": 5})                  # a move by time always has the same speed
         cam.ptz("stop-move-position", {})
-        cam.c["ptz_speed"] = 5
+        cam.c["ptz_speed"], cam.turning, cam.pulse, cam.who = 5, None, None, None
+        cam.c["zoom"] = "off"
+        for to in ("left up", "up left", "right down", "down", None):                # both axes at the same time, one command for each change
+            cam.move(to, 0, 0, 0)
+            await asyncio.sleep(0.05)
+        assert ses.rx.stdin.getvalue().endswith(b"0 0\n1 1\n2 2\n0 2\n0 0\n")
         cam.c["model"] = "HL_PAN2"                                                   # one command = one step
         cam.ptz("move-position", {"direction": "right"})
         await asyncio.sleep(0.7)
@@ -830,3 +844,19 @@ def test_next_picture():
     assert 27 < len(run(30, 15)) < 33 and 28 < len(run(20, 15)) < 33               # not more than the user wants
     assert 27 < len(run(15, 20)) < 33                                              # no picture two times
     assert len(run(2, 20)) > 15                                                    # a slow camera: the stream does not stop
+
+
+def test_camera_messages():
+    from app.receiver import shape
+    assert shape(b'{"cmd": "event", "props": {"camera-position::now": {"horizontal": 5}}, "token": "SECRET"}') == "cmd=event props.camera-position::now.horizontal token"
+    assert "not JSON" in shape(b"\x00\xff") and "not JSON" in shape(b"SECRET")
+
+
+def test_data_rate(monkeypatch):
+    from app import video
+    p, now = video.Paced(), [100.0]
+    monkeypatch.setattr(video.time, "monotonic", lambda: now[0])
+    for _ in range(202):
+        p.weigh(12500)
+        now[0] += .1
+    assert 950 < p.kbit < 1050

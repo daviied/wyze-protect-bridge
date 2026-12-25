@@ -142,7 +142,7 @@ function facts(c) {
   const s = c.status;
   return [['Model', c.model_name], ['Protect', c.unifi ? (c.unifi === 'connected' ? 'Connected' + (c.unifi_now ? ` as ${c.unifi_now}` : '') : SHORT[c.unifi][0]) : 'Third-party camera (ONVIF)'],
     ['Address', c.address], c.lamp_state && ['Light', LAMP[c.lamp_state][0].toUpperCase() + LAMP[c.lamp_state].split('.')[0].slice(1) + (c.lamp_own && c.lamp_address ? ` (${c.lamp_address})` : '')],
-    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.real >= 0 ? `, ${s.real} s delay` : s.late >= .5 ? `, ${s.late} s late` : '')], s?.state === 'live' && s.waits > 0 && ['Waits here', `${s.waits} s, for regular movement`], s && c.unifi === 'connected' && ['To Protect', [c.queue >= .3 ? `${c.queue} s of video waits` : 'No video waits', s.lost > 2 && `${s.lost}% of the pictures lost`].filter(Boolean).join(', ')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
+    s && ['Video path', PATH[s.path]], s?.rate > 0 && ['From camera', `${s.rate} pictures/s` + (s.kbit ? `, ${s.kbit} kbit/s` : '') + (s.real >= 0 ? `, ${s.real} s delay` : s.late >= .5 ? `, ${s.late} s late` : '')], s?.state === 'live' && s.waits > 0 && ['Waits here', `${s.waits} s, for regular movement`], s && c.unifi === 'connected' && ['To Protect', [c.queue >= .3 ? `${c.queue} s of video waits` : 'No video waits', s.lost > 2 && `${s.lost}% of the pictures lost`].filter(Boolean).join(', ')], s && ['Live today', s.live_minutes + ' min'], s?.battery != null && ['Battery', s.battery + '%']]
     .filter(x => x && x[1]).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]);
 }
 const accounts = () => S.account.ready || S.blink.ready;
@@ -235,7 +235,7 @@ function cam() {
         btn(['motion', 'Test motion'], () => post('test-motion'), '', 'Motion sent to Protect'))), n,
       moves && el('div.card', {}, sec('Move and zoom', 'Hold a button to move. You can also click a point in the picture.', el('div.steer', {},
         el('div.ptz', {}, el('i'), P('up', 'up', 'Tilt up'), el('i'), P('left', 'left', 'Pan left'), el('i'), P('right', 'right', 'Pan right'), el('i'), P('down', 'down', 'Tilt down'), el('i')),
-        el('div.side', {}, c.status.zoom && el('div.lens', {}, P('out', 'minus', 'Zoom out'), full, P('in', 'plus', 'Zoom in')), c.status.ptz && c.status.path === 'local' && speed(), spots, views,
+        el('div.side', {}, c.status.zoom && el('div.lens', {}, P('out', 'minus', 'Zoom out'), full, P('in', 'plus', 'Zoom in')), c.status.ptz && c.status.path === 'local' && speed(), spots, c.status.path === 'lake' && el('p.muted', {}, 'For an exact preset: save a position in the Wyze app, push its button here, then save the preset.'), views,
           btn(['bookmark', 'Save this view as a preset'], async () => { const name = await ask('Save this view as a preset', '', 'Save', {input: 'Name of the preset'}); if (name === null) return;
             await send({name}); await load(); list(fresh()); }))))),
       el('div.card.last', {}, sec('Status', '', dl, c.status && ai))),

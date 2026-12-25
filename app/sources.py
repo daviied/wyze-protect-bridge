@@ -131,9 +131,10 @@ class Go2rtcSession(Decoded):
         p, action = msg.get("params") or {}, msg.get("action", "").split("::")[-1]
         if action == "stop-move-position":
             self._tell("0 0")
-        elif action == "move-position" and p.get("direction") in STEPS:
+        elif action == "move-position" and p.get("direction"):
             speed = p.get("speed", 5)
-            self._tell(STEPS[p["direction"]] + (f" {speed}" if speed != 5 else ""))
+            ways = [STEPS[d].split() for d in p["direction"].split()]          # the motor can turn on both axes at the same time
+            self._tell(" ".join(max(w) for w in zip(*ways)) + (f" {speed}" if speed != 5 else ""))
         elif action == "set-position":
             self._tell(f"go {round(p['vertical'])} {round(p['horizontal'])}")
 
@@ -167,7 +168,7 @@ class Go2rtcSession(Decoded):
                 if line.startswith("ptz: at "):
                     self.at, self.at_time = tuple(map(int, line[8:].split())), time.time()
                 elif line.startswith("delay: "):
-                    self.late, self.rate, self.real = map(float, line[7:].split())
+                    self.late, self.rate, self.real, self.kbit = (*map(float, line[7:].split()), 0)[:4]
                     if self.late >= 1:
                         log.info("The video comes %.1f s later than at the start (%.0f pictures per second)", self.late, self.rate)
                 elif line.startswith("ptz: "):
@@ -288,6 +289,7 @@ class BlinkSession(Decoded):
                 if data and self.hear and not self.heard.full():
                     self.heard.put_nowait(data)
                 for p in self.guard.video:
+                    self.weigh(len(p))
                     self.q.put_nowait(p + END[3 if self.guard.hevc else 2])
                 self.guard.video.clear()
         except queue.Full:
@@ -349,7 +351,8 @@ class VirtualSession:
 
     def send(self, msg):
         d = (msg.get("params") or {}).get("direction") if "move-position" in msg.get("action", "") else None
-        self.v = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}.get(d, (0, 0))
+        ways = [{"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}.get(x, (0, 0)) for x in (d or "").split()]
+        self.v = tuple(map(sum, zip(*ways))) or (0, 0)
 
     def truth(self):
         """The person in the picture, in the format of the AI detector."""
