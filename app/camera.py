@@ -758,7 +758,7 @@ class Camera:
                 "live_minutes": round(self.live_seconds / 60), "stream_ok": time.time() - self.out.ok < 5,
                 "readers": self.viewers.last, "path": self.path, "ptz": self.has_ptz, "zoom": round(self.out.zoom.scale, 1) if self.digital else 0, "battery": self.battery, "lit": bool(self.light_off),
                 "spots": [s["name"] for s in self.spots] if self.path == "lake" else [], "damaged": self.damaged(), "lost": round(100 * self.out.lost), "waits": round(getattr(self.session, "waits", 0), 1),
-                "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0)), "real": getattr(self.session, "real", -1),
+                "late": getattr(self.session, "late", 0), "rate": round(getattr(self.session, "rate", 0) or getattr(self.session, "speed", 0)), "real": getattr(self.session, "real", -1),
                 "found": self.found[1] if time.time() - self.found[0] < 3 else "",
                 "presets": [p["name"] for p in self.c["presets"]],
                 "ai": {"runs": time.time() - self.checked < 5, "last": [self.found[1], round(self.found[2] * 100), round(time.time() - self.found[0])] if self.found[0] else None,

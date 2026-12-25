@@ -779,7 +779,7 @@ def test_groups_of_pictures(most):
             time.sleep(max(0, start + (k + 4) // 5 * .15 - time.monotonic()))       # 33 pictures per second
         return k
     waits = []
-    video.newest(read, lambda f: shown.append((f, time.monotonic())), lambda: most, waits.append)
+    video.newest(read, lambda f: shown.append((f, time.monotonic())), lambda: most, lambda p: waits.append(p.wait))
     if not most:
         assert max(waits) == 0 and max(t - start - f * .03 for f, t in shown if f > 40) < .2
         return

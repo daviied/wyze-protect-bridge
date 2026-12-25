@@ -118,7 +118,7 @@ class Pace:
         return self.t + self.wait
 
 
-def newest(read, show, most=lambda: .4, tell=lambda wait: None):
+def newest(read, show, most=lambda: .4, tell=lambda pace: None):
     """Show each picture at its regular time. The network brings them in groups. If the server is too slow, show only the newest one:
     pictures must not stay in a queue, because the video then comes later and later."""
     new, ready, pace = [], threading.Condition(), Pace(most)
@@ -133,7 +133,7 @@ def newest(read, show, most=lambda: .4, tell=lambda wait: None):
             with ready:
                 new.append((pace.due(time.monotonic()) if more else 0, more))                # None = the end, after the last picture
                 del new[:-24]
-                tell(pace.wait)
+                tell(pace)
                 ready.notify()
     threading.Thread(target=run, daemon=True).start()
     while True:
@@ -157,10 +157,13 @@ def newest(read, show, most=lambda: .4, tell=lambda wait: None):
 class Paced:
     """The part that all sessions have: how long pictures can wait for regular movement (seconds), and how long they wait now."""
 
-    most, waits = 0.4, 0
+    most, waits, speed = 0.4, 0, 0                # speed: pictures per second
 
     def paced(self, read):
-        newest(read, lambda f: self.on_frame(self, f), lambda: self.most, lambda w: setattr(self, "waits", w))
+        newest(read, lambda f: self.on_frame(self, f), lambda: self.most, self._measure)
+
+    def _measure(self, pace):
+        self.waits, self.speed = pace.wait, 1 / pace.step if pace.n > 60 else 0
 
 
 class Session(Paced):

@@ -268,6 +268,7 @@ infrared, zoom and focus settings have no effect. Sharpness and noise use more C
 - If the video of a camera on the local path comes 2 s later than at the start, the app connects again. The camera page shows the delay
   from the camera to the server, by the clock of the camera. A camera with a wrong clock shows a wrong value.
 - Protect shows the full stream only at its high quality. Medium and low quality use the **Second stream** (720p, or 360p for less CPU).
+- Blink: the app finds the end of each picture in the data and decodes it at once. It does not wait for the next picture.
 - For the smoothest movement, use the same number of pictures per second as the camera. The Quality tab tells you the number.
 - The Wi-Fi can bring the pictures in groups. The app then waits up to 0.4 s, so that the movement is regular. If the Wi-Fi is steady,
   it does not wait. **Quality → Delay** changes this: *Lowest delay* never waits, *Smoothest movement* waits up to 1 s.

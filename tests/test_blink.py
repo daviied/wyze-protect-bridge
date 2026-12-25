@@ -163,6 +163,7 @@ def test_damage():
     """Lost packets: the filter gives only pictures that are identical to the originals."""
     import random
     from app.sources import TsGuard
+    from app.video import END
 
     def ff(*a, data=None):
         return subprocess.run(["ffmpeg", "-v", "error", *a], input=data, capture_output=True).stdout
@@ -177,6 +178,12 @@ def test_damage():
         g = TsGuard()
         same = b"".join(g.feed(ts[i:i + 1316]) for i in range(0, len(ts), 1316)) + g.flush()
         assert pictures(same) == good and g.damaged == 0 and g.pictures == 180
+        kind, mark = ("hevc", END[3]) if codec == "libx265" else ("h264", END[2])
+
+        def plain(video):
+            raw = ff("-f", kind, "-i", "-", "-fps_mode", "passthrough", "-f", "rawvideo", "-", data=b"".join(v + mark for v in video))
+            return [hash(raw[i:i + 345600]) for i in range(0, len(raw), 345600)]
+        assert g.early and g.hevc == (kind == "hevc") and plain(g.video) == good
 
         rnd, packets = random.Random(3), [ts[i:i + 188] for i in range(0, len(ts), 188)]
         lost = [p for i, p in enumerate(packets) if i < 10 or rnd.random() > 5 / len(packets)]
@@ -184,6 +191,31 @@ def test_damage():
         g = TsGuard()
         out = pictures(b"".join(g.feed(p) for p in lost) + g.flush())
         assert g.gaps and len(out) > 60 and not set(out) - set(good)
+        assert g.early and len(g.video) == len(out) and not set(plain(g.video)) - set(good)
+
+        # Each picture is ready with its own last packet, before the next one starts.
+        g, late, n = TsGuard(), 0, 0
+        for p in packets:
+            if p[1] & 64 and (p[1] & 31, p[2]) == (1, 0):
+                late += len(g.video) < n
+                n += 1
+            g.feed(p)
+        assert n == 180 and late < 6                                             # a picture can also end with a full packet
+        # A camera that fills up packets in the middle of a picture: wait for the next picture.
+        def split(p):
+            if p[1] & 64 or p[3] & 32 or (p[1] & 31, p[2]) != (1, 0):
+                return [p]
+            half = [bytes([p[0], p[1], p[2], 0x30 | p[3] & 15, 183 - len(x), 0]) + b"\xff" * (182 - len(x)) + x for x in (p[4:96], p[96:])]
+            return half
+        cc, odd = {}, []
+        for p in (q for p in packets for q in split(p)):
+            pid = (p[1] & 31, p[2])
+            cc[pid] = cc.get(pid, -1) + 1 & 15
+            odd.append(bytes([*p[:3], p[3] & 0xF0 | cc[pid]]) + p[4:])
+        g = TsGuard()
+        g.feed(b"".join(odd))
+        g.flush()
+        assert not g.early and g.damaged == 0 and set(good[20:]) <= set(plain(g.video))
 
 
 def test_logo():

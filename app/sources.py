@@ -6,7 +6,7 @@ import asyncio, json, logging, os, queue, re, socket, subprocess, tempfile, thre
 
 import numpy as np
 
-from .video import FAST, RAW, Paced, kill, read_exact, spawn
+from .video import END, FAST, RAW, Paced, kill, read_exact, spawn
 
 log = logging.getLogger("sources")
 STEPS = {"left": "1 0", "right": "2 0", "up": "0 1", "down": "0 2"}
@@ -190,6 +190,7 @@ class TsGuard:
     def __init__(self):
         self.pid, self.hevc, self.cc = None, False, None
         self.buf, self.bad, self.wait = [], False, time.monotonic()
+        self.video, self.early, self.ended = [], True, False       # complete pictures, without the MPEG-TS parts
         self.pictures = self.damaged = self.gaps = 0
 
     def key(self):
@@ -213,8 +214,29 @@ class TsGuard:
             self.wait = self.wait or now
         elif self.wait and self.key():
             self.wait = 0
-        self.buf, self.bad = [], False
-        return b"" if self.wait and now - self.wait < self.LONGEST else out
+        parts, self.buf, self.bad = self.buf, [], False
+        if self.wait and now - self.wait < self.LONGEST:
+            return b""
+        self.video.append(self.picture(parts))
+        return out
+
+    @staticmethod
+    def picture(parts):
+        out = []
+        for p in parts:
+            load = p[4 + (1 + p[4] if p[3] & 32 else 0):]
+            if p[1] & 64 and load[:3] == b"\0\0\1" and len(load) > 8:
+                load = load[9 + load[8]:]                                  # the header with the time
+            out.append(load)
+        return b"".join(out)
+
+    @staticmethod
+    def last(p):
+        """The last packet of a picture is filled up. So the picture is complete, and there is no need to wait for the next one."""
+        if not p[3] & 32 or not p[4]:
+            return False
+        flags = p[5]
+        return p[4] > 1 + 6 * bool(flags & 16) + 6 * bool(flags & 8) + bool(flags & 4) and not flags & 3
 
     def feed(self, data):
         out = []
@@ -240,7 +262,13 @@ class TsGuard:
                 self.cc = cc
             if start:
                 out.append(self.flush())
+            elif self.ended and load and not self.bad:                     # this camera fills up other packets also
+                self.early = False
+                log.info("Blink video: wait for the next picture")
             self.buf.append(p)
+            self.ended = self.early and bool(load) and self.last(p)
+            if self.ended:
+                out.append(self.flush())
         return b"".join(out)
 
 
@@ -256,10 +284,12 @@ class BlinkSession(Decoded):
     async def _read(self):
         try:
             async for data in self.source.iter_mpegts():
-                if data := self.guard.feed(data):
-                    if self.hear and not self.heard.full():
-                        self.heard.put_nowait(data)
-                    self.q.put_nowait(data)
+                data = self.guard.feed(data)
+                if data and self.hear and not self.heard.full():
+                    self.heard.put_nowait(data)
+                for p in self.guard.video:
+                    self.q.put_nowait(p + END[3 if self.guard.hevc else 2])
+                self.guard.video.clear()
         except queue.Full:
             self.error = "The computer is too slow to decode the video"
         except (OSError, ValueError, asyncio.TimeoutError) as e:
@@ -283,8 +313,11 @@ class BlinkSession(Decoded):
 
     def _run(self):
         try:
-            dec = self._decode("-probesize", "500000", "-analyzeduration", "500000", "-fflags", "nobuffer", "-f", "mpegts", "-i", "-",
-                               stdin=subprocess.PIPE)
+            while self.q.empty():                              # the first picture tells the codec
+                if self.dead:
+                    return
+                time.sleep(.02)
+            dec = self._decode("-probesize", "32", "-analyzeduration", "0", "-f", "hevc" if self.guard.hevc else "h264", "-i", "-", stdin=subprocess.PIPE)
             threading.Thread(target=self._write, args=(dec,), daemon=True).start()
             if self.hear:
                 threading.Thread(target=self._listen, args=("-probesize", "200000", "-analyzeduration", "500000", "-fflags", "nobuffer", "-f", "mpegts", "-i", "-"),
