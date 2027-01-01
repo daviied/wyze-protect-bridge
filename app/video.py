@@ -246,7 +246,7 @@ class Session(Paced):
             chip = gpu.chip()
             self.hw = chip and chip["decode"]
             self.fed = self.seen = 0
-            self.dec = spawn(["ffmpeg", "-v", "error", *(gpu.decoder(chip["dev"]) if self.hw else []), *FAST, "-probesize", "32", "-analyzeduration", "0",      # do not lose the first pictures
+            self.dec = spawn(["ffmpeg", "-v", "error", *(gpu.decoder(chip) if self.hw else []), *FAST, "-probesize", "32", "-analyzeduration", "0",      # do not lose the first pictures
                               "-f", fmt, "-i", "-", "-an", "-vf", vf, *RAW], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         kill(old)
         threading.Thread(target=self._frames, args=(self.dec,), daemon=True).start()
@@ -391,14 +391,14 @@ class Output:
 
         def out(label, rate, name):
             sound = ["-map", "1:a", "-c:a", "aac", "-b:a", "32k"] if audio is not None else []
-            video = gpu.encoder(chip["mode"], self.fps, rate) if chip else [*x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k"]
+            video = gpu.encoder(chip, self.fps, rate) if chip else [*x, "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k"]
             return ["-map", label, *sound, *video, "-fps_mode", "vfr",      # do not fill the place of lost pictures
                     "-max_interleave_delta", "1", "-muxdelay", "0",      # do not wait for sound, and do not collect it
                     "-f", "rtsp", "-rtsp_transport", "tcp", f"{self.url}/{name}"]
-        return ["ffmpeg", "-v", "error", *(["-vaapi_device", chip["dev"]] if chip else []), "-thread_queue_size", "1",      # if not, 8 old pictures wait here on a busy server
+        return ["ffmpeg", "-v", "error", *(gpu.device(chip) if chip else []), "-thread_queue_size", "1",      # if not, 8 old pictures wait here on a busy server
                 "-probesize", "32", "-analyzeduration", "0", "-f", "ivf", "-i", "-",
                 *(["-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", str(Sound.RATE), "-ac", "1", "-i", f"pipe:{audio}"]
-                  if audio is not None else []), "-filter_complex", gpu.split(w, h) if chip else f"[0:v]split[a][b];[b]scale={w}:{h}:flags=fast_bilinear[c]",
+                  if audio is not None else []), "-filter_complex", gpu.split(chip, w, h) if chip else f"[0:v]split[a][b];[b]scale={w}:{h}:flags=fast_bilinear[c]",
                 *out("[a]", self.rate, "main"), *out("[c]", rate, "sub")]
 
     def _next(self, start, n, seen):

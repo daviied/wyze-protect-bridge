@@ -450,8 +450,8 @@ function settings() {
     form(async ev => { ev.preventDefault(); const F = ev.target; if (await act(F.querySelector('.pri'), () => save(all(F)), 'Saved')) reload(); }, 'Time and place', 'The place is necessary only for sunrise and sunset.', false,
       tz, el('div.two', {}, field('Latitude', lat), field('Longitude', lon)),
       el('div.row', {}, el('button.pri', {}, 'Save'), btn('Use this device’s time zone', async () => { tz.querySelector('input').value = Intl.DateTimeFormat().resolvedOptions().timeZone; }))),
-    el('div.card', {}, sec('Graphics chip', '', check('Use the Intel graphics chip for the video', s.gpu, flip('gpu')), note(S.gpu.text, S.gpu.works ? 'ok' : s.gpu ? 'warn' : ''),
-      hint('It needs the lines “devices: /dev/dri” in the compose file. Blink video and the local Wyze path always use the CPU to decode.'))));
+    el('div.card', {}, sec('Graphics chip', '', check('Use the graphics chip for the video', s.gpu, flip('gpu')), note(S.gpu.text, S.gpu.works ? 'ok' : s.gpu ? 'warn' : ''),
+      hint('Intel needs the lines “devices: /dev/dri” in the compose file, NVIDIA the line “runtime: nvidia”. Blink video and the local Wyze path always use the CPU to decode.'))));
   }
 }
 

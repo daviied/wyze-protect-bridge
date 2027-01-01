@@ -206,6 +206,22 @@ At the start, the app encodes a short test video on the chip and checks each pic
 work. The image has the drivers for amd64 only. AI, Blink decoding, the local Wyze path, zoom and picture settings stay on the CPU. The
 encoder was used with one real chip (Haswell, 2013). Haswell cannot decode H.265, so the CPU does that.
 
+### NVIDIA graphics chip
+
+For chips with an H.264 encoder (NVENC), such as the Quadro M1200. AI stays on the CPU. Not tested on a real chip.
+
+1. The server needs the NVIDIA driver. Maxwell chips (Quadro M1200) need driver 580 or older: newer drivers do not support them. `nvidia-smi` must show the chip.
+2. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run
+   `sudo nvidia-ctk runtime configure --runtime=docker` and `sudo systemctl restart docker`.
+3. Add this line to the compose file, at the same level as `cap_add:`, then install it again. Without step 2 the container cannot start.
+   ```yaml
+       runtime: nvidia
+   ```
+4. **Settings → Server** in the app shows if it works.
+
+Each camera uses two encoder sessions, and NVIDIA limits their number on most chips (8 with driver 550 and later). So four cameras are safe. With more,
+the encoder can stop, and then the CPU does the work for all. The M1200 cannot decode H.265, so the CPU does that.
+
 ### Without the chip
 
 To use less: lower the Protect resolution (720p has less than half of the pixels) and the frame rate, select HD or SD as the camera quality, and turn off

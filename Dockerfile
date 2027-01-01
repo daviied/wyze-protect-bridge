@@ -44,6 +44,9 @@ ADD --chmod=644 --checksum=sha256:8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4
     https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx /opt/models/yunet.onnx
 ADD --chmod=644 --checksum=sha256:0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 \
     https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx /opt/models/sface.onnx
+# NVIDIA: the driver comes from the server. Only the encoder of ffmpeg must be here.
+RUN if [ "$TARGETARCH" = amd64 ]; then ffmpeg -v error -encoders | grep h264_nvenc; ffmpeg -v error -filters | grep -E "hwupload_cuda|scale_cuda" || true; fi
+ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 COPY --from=mtx /mediamtx /usr/local/bin/mediamtx
 COPY --from=go2rtc /go2rtc /usr/local/bin/go2rtc
 COPY --from=agora /opt/agora /opt/agora

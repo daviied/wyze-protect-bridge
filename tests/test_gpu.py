@@ -111,7 +111,7 @@ def test_decoder(chip, monkeypatch):
     for broken in ((), ("-discard", "all"), ("-skip_frame", "all")):               # works, stops, gives no picture
         gpu.found = {"dev": "/dev/null", "mode": gpu.MODES[0], "decode": True, "text": ""}
         if broken:
-            monkeypatch.setattr(gpu, "decoder", lambda dev, b=broken: list(b))
+            monkeypatch.setattr(gpu, "decoder", lambda chip, b=broken: list(b))
         got = []
         s = Session({}, 640, 360, lambda ses, f: got.append(time.time()))
         end = time.time() + 12
@@ -120,3 +120,56 @@ def test_decoder(chip, monkeypatch):
         s.close()
         assert len(got) >= 40 and gpu.found["decode"] is not bool(broken)
         assert ("-hwaccel vaapi" in chip.read_text()) or broken
+
+
+FAKE_NV = """#!{python} -I
+import os, sys
+a, out, bad = sys.argv[1:], [], os.environ.get("BAD", "")
+open({log!r}, "a").write(" ".join(a) + "\\n")
+if "h264_nvenc" in a and (bad == "driver" or bad == "aq" and "-spatial-aq" in a or bad == "scale" and "scale_cuda" in " ".join(a)):
+    sys.exit("[h264_nvenc @ 0x1] Cannot load libnvidia-encode.so.1" if bad == "driver" else "no")
+i = 0
+while i < len(a):
+    if a[i] in ("-hwaccel", "-tune", "-delay", "-zerolatency", "-rc", "-spatial-aq", "-preset") and "libx264" not in a:
+        i += 2
+        continue
+    v = a[i].replace("format=nv12,hwupload_cuda", "format=yuv420p").replace("scale_cuda=w=640:h=360", "scale=640:360")
+    if v == "h264_nvenc":
+        x = "sliced-threads=0:slices=1"
+        out += ["libx264", "-preset", "ultrafast", "-x264-params", x] + ([] if bad == "waits" else ["-tune", "zerolatency"])
+    elif v == "-bf" and bad == "waits" and "main" in a:       # a header that permits pictures out of order
+        out += ["-bf", "2"]
+        i += 1
+    else:
+        out.append(v)
+    i += 1
+os.execv({real!r}, ["ffmpeg", *out])
+"""
+
+
+def test_nvidia(tmp_path, monkeypatch):
+    log = tmp_path / "log"
+    f = tmp_path / "bin" / "ffmpeg"
+    f.parent.mkdir()
+    f.write_text(FAKE_NV.format(python=sys.executable, log=str(log), real=shutil.which("ffmpeg")))
+    f.chmod(f.stat().st_mode | stat.S_IXUSR)
+    (tmp_path / "nvidia0").touch()
+    (tmp_path / "nvidiactl").touch()
+    monkeypatch.setenv("PATH", f"{f.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("NVIDIA_DEVICES", str(tmp_path / "nvidia[0-9]*"))
+    monkeypatch.setenv("GPU_DEVICES", "/none*")
+    monkeypatch.setattr(gpu, "enabled", True)
+    for bad, mode in (("", 0), ("aq", 1), ("scale", 2), ("waits", 3), ("driver", None)):
+        monkeypatch.setenv("BAD", bad)
+        monkeypatch.setattr(gpu, "found", None)
+        got = gpu.chip()
+        if mode is None:
+            assert got is None and "no NVIDIA driver" in gpu.status()["text"]
+            continue
+        assert got and got["mode"] == gpu.NVIDIA[mode] and got["decode"], (bad, gpu.found)
+        assert "NVIDIA encoder and decoder" in gpu.status()["text"]
+        out = Output.__new__(Output)
+        out.url, out.w, out.h, out.fps, out.rate, out.sub = "rtsp://x", 1920, 1080, 15, 3000, (1280, 720, 1500)
+        cmd = " ".join(out._cmd(None, got))
+        assert cmd.count("h264_nvenc") == 2 and "vaapi" not in cmd and ("scale_cuda=w=1280:h=720" in cmd) is (bad != "scale")
+    assert "-hwaccel cuda" in log.read_text()
