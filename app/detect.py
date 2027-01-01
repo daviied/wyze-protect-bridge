@@ -1,8 +1,9 @@
-"""Finds people, vehicles and animals in the live pictures. Model: YOLOX (Apache-2.0), on the CPU."""
+"""Finds people, vehicles and animals in the live pictures. Model: YOLOX (Apache-2.0)."""
 import http.client, json, logging, os, threading, time
 
 import numpy as np
 
+from .ai import Net
 from .models import wyze_tracks
 
 log = logging.getLogger("detect")
@@ -75,10 +76,7 @@ def part(w, h, turn, target=None):
 
 class Model:
     def __init__(self, path=MODEL):
-        import onnxruntime as ort
-        o = ort.SessionOptions()
-        o.intra_op_num_threads = min(4, max(1, (os.cpu_count() or 2) // 2))
-        self.net, self.cells = ort.InferenceSession(path, o, providers=["CPUExecutionProvider"]), grid()
+        self.net, self.cells = Net(path, min(4, max(1, (os.cpu_count() or 2) // 2))), grid()
 
     def __call__(self, frame, w, h, least=0.5, part=None):
         """List of {type, confidence, coord}. coord = x, y, width, height from 0 to 1000, as Protect uses it."""

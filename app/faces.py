@@ -7,6 +7,7 @@ import base64, io, json, logging, os, secrets, threading, time
 
 import numpy as np
 
+from .ai import Net
 from .detect import yield_cpu
 
 log = logging.getLogger("faces")
@@ -27,11 +28,7 @@ def picture(frame, w, h):
 
 class Models:
     def __init__(self, folder=FOLDER):
-        import onnxruntime as ort
-        o = ort.SessionOptions()
-        o.log_severity_level = 3
-        o.intra_op_num_threads = min(2, os.cpu_count() or 1)
-        self.find, self.code = (ort.InferenceSession(f"{folder}/{n}.onnx", o, providers=["CPUExecutionProvider"]) for n in ("yunet", "sface"))
+        self.find, self.code = (Net(f"{folder}/{n}.onnx", min(2, os.cpu_count() or 1)) for n in ("yunet", "sface"))
 
     def faces(self, im, least=0.8):
         """List of (score, box, five points) in pixels, the best first."""

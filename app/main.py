@@ -12,7 +12,7 @@ from .find import Finder
 from .camera import TOLD, Camera
 from .detect import Worker
 from .faces import Faces
-from . import gpu
+from . import ai, gpu
 from .zoom import MOST
 from .config import Config, check_password, clean_camera, clean_color, clean_track, COLOR, TRACK, hash_password, virtual_mac
 from .look import NEUTRAL, clean as clean_image
@@ -432,7 +432,7 @@ async def state(req):
         "account": {"email": w["email"], "api_id": w["api_id"], "ready": m.wyze.ready, "totp": bool(w["totp"]),
                     "error": m.wyze.error or m.poll_error},
         "blink": {"email": cfg["blink"]["email"], "ready": m.blink.ready, "code": bool(m.blink_new), "error": m.blink.error},
-        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"], "camera_net": cfg["camera_net"]}, "gpu": gpu.status(), "update": m.updates.status(),
+        "settings": {"timezone": cfg["timezone"], "latitude": cfg["latitude"], "longitude": cfg["longitude"], "nvr": cfg["nvr"], "gpu": cfg["gpu"], "topology": cfg["topology"], "camera_net": cfg["camera_net"]}, "gpu": gpu.status(), "ai": ai.status(), "update": m.updates.status(),
         "faces": cfg["faces"], "unifi_models": [[k, v[0].removeprefix("UVC ")] for k, v in MODELS.items()],
         "onvif": cfg["onvif"], "shared": SHARED, "cameras": cams})
 

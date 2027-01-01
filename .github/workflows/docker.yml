@@ -65,3 +65,20 @@ jobs:
           build-args: REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+  nvidia:
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          I=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker build --provenance=false --build-arg BASE=$I:sha-${GITHUB_SHA::7} -f nvidia/Dockerfile -t $I:nvidia .
+          # The AI must work on the CPU when there is no chip.
+          docker run --rm $I:nvidia python -c "import numpy as np; from app.detect import Model; from app import ai; Model()(np.zeros(1280*720*3//2, np.uint8).tobytes(), 1280, 720); s = ai.status(); print(s); assert 'chip failed' in s['text']"
+          docker push $I:nvidia

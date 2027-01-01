@@ -1,0 +1,10 @@
+# The last versions with GPU code for compute capability 5.0 (Maxwell, such as
+# Quadro M1200). Checked in the package files. Do not update: later ONNX Runtime
+# releases start at 5.2, and cuDNN 9 is a different ABI.
+onnxruntime-gpu==1.14.1
+numpy==1.26.4
+nvidia-cudnn-cu11==8.9.6.50
+nvidia-cublas-cu11==11.11.3.6
+nvidia-cufft-cu11==10.9.0.58
+nvidia-curand-cu11==10.3.0.86
+nvidia-cuda-runtime-cu11==11.8.89
