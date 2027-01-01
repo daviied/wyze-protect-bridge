@@ -421,6 +421,23 @@ class Output:
                 return
             time.sleep(.5)
 
+    def _say(self, say, p, start):
+        """Send the sound by the clock, not with the pictures. ffmpeg can stop to take pictures until it gets more sound: if the sound
+        then waits for the next picture, both wait forever."""
+        heard, rest = 0, b""
+        while p.poll() is None and self.running:
+            want = int(Sound.RATE * (time.monotonic() - start + 1 / self.fps))
+            rest += self.sound.take(want - heard)
+            heard = want
+            try:
+                rest = rest[os.write(say, rest):]
+            except BlockingIOError:
+                pass                                          # the pipe is full: try again
+            except OSError:
+                break
+            time.sleep(.02)
+        os.close(say)
+
     def _run(self):
         """Each picture has its real time (IVF format). A busy server then loses pictures, but the video does not come later and later."""
         while self.running:
@@ -431,21 +448,16 @@ class Output:
             p = spawn(self._cmd(hear, chip), stdin=subprocess.PIPE, pass_fds=(hear,) if self.track else ())
             if self.track:
                 os.close(hear)
-            start, n, heard, last, lost, seen, rest = time.monotonic(), 0, 0, 0, 0, self.count, b""      # n = the number of the picture, by the clock
+            start, n, last, lost, seen = time.monotonic(), 0, 0, 0, self.count      # n = the number of the picture, by the clock
             self.beat = start
             threading.Thread(target=self._guard, args=(p,), daemon=True).start()
+            if self.track:
+                voice = threading.Thread(target=self._say, args=(say, p, start), daemon=True)
+                voice.start()
             try:
                 p.stdin.write(struct.pack("<4sHH4sHHIIQ", b"DKIF", 0, 32, b"I420", self.w, self.h, self.fps, 1, 0))
                 while self.running and chip is gpu.chip():     # or the user changed the setting
                     begin = time.monotonic()
-                    if self.track:                            # sound for the same time as the pictures, so both stay together
-                        want = Sound.RATE * (n + 1) // self.fps
-                        rest += self.sound.take(want - heard)
-                        heard = want
-                        try:
-                            rest = rest[os.write(say, rest):]
-                        except BlockingIOError:
-                            pass                              # the pipe is full: try again after this picture
                     f = self.current()
                     p.stdin.write(struct.pack("<IQ", len(f), n))
                     p.stdin.write(f)
@@ -462,7 +474,7 @@ class Output:
                     gpu.failed("encode")
             kill(p)
             if self.track:
-                os.close(say)
+                voice.join()
             if self.running:
                 time.sleep(1.5)
 

@@ -958,3 +958,34 @@ def test_wyze_tracking():
         await w.track("x", "ME_WCO3", True)
         assert asked == [("/action/run_action", "x", "ME_WCO3", {"name": "camera-pnt", "properties": [{"prop": "tracking-ai", "value": True}]})]
     asyncio.run(run())
+
+
+def test_sound_does_not_wait_for_pictures(monkeypatch):
+    """ffmpeg can take no more pictures until it gets more sound. The sound must continue, or both wait forever."""
+    import subprocess, sys, threading
+    from app import gpu, video
+    from app.config import CAMERA
+    fake = """
+import os, sys
+fd, fps, size, heard = int(sys.argv[1]), 30, 640 * 360 * 3 // 2 + 12, 0
+sys.stdin.buffer.read(32)
+for n in range(60):
+    sys.stdin.buffer.read(size)
+    while heard < (n + 5) / fps * 32000:                      # 5 pictures ahead
+        heard += len(os.read(fd, 4096))
+print("good", flush=True)
+"""
+    got, real = [], video.spawn
+    monkeypatch.setattr(gpu, "chip", lambda: None)
+    monkeypatch.setattr(video, "spawn", lambda cmd, **kw: (got.append(real([sys.executable, "-c", fake, str(kw["pass_fds"][0])], stdout=subprocess.PIPE, **kw)), got[-1])[1])
+    out = video.Output({**CAMERA, "_w": 640, "height": 360, "fps": 30, "name": "x", "protocol": "unifi"}, "x", lambda z: None)
+    try:
+        while not got:
+            time.sleep(.01)
+        stop = threading.Timer(8, got[0].kill)
+        stop.start()
+        assert got[0].stdout.readline() == b"good\n"
+    finally:
+        stop.cancel()
+        out.running = False
+        out.close()
