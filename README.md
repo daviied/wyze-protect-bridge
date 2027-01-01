@@ -208,7 +208,7 @@ encoder was used with one real chip (Haswell, 2013). Haswell cannot decode H.265
 
 ### NVIDIA graphics chip
 
-For chips with an H.264 encoder (NVENC), such as the Quadro M1200. AI stays on the CPU. Not tested on a real chip.
+For chips with an H.264 encoder (NVENC), such as the Quadro M1200. AI stays on the CPU. The encoder was used with one real chip (Quadro M1200).
 
 1. The server needs the NVIDIA driver. Maxwell chips (Quadro M1200) need driver 580 or older: newer drivers do not support them. `nvidia-smi` must show the chip.
 2. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run
@@ -217,7 +217,7 @@ For chips with an H.264 encoder (NVENC), such as the Quadro M1200. AI stays on t
    ```yaml
        runtime: nvidia
    ```
-4. **Settings → Server** in the app shows if it works.
+4. **Settings → Server** in the app shows if it works. If the live view of Protect does not load, turn the chip off there.
 
 Each camera uses two encoder sessions, and NVIDIA limits their number on most chips (8 with driver 550 and later). So four cameras are safe. With more,
 the encoder can stop, and then the CPU does the work for all. The M1200 cannot decode H.265, so the CPU does that.

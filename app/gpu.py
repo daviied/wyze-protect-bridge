@@ -11,6 +11,9 @@ MODES = (("-low_power", "1", "-rc_mode", "VBR"), ("-rc_mode", "VBR"), ("-low_pow
 # "baseline" has a lower quality, but no player waits for a picture that comes out of order.
 NVIDIA = tuple(("-profile:v", p, *aq, "scale", s) for p in ("main", "baseline") for aq, s in ((("-spatial-aq", "1"), "chip"), ((), "chip"), ((), "cpu")))
 
+# ffmpeg always puts timing data (SEI) before each picture of an NVIDIA chip. The live view of Protect then does not load.
+CLEAN = "filter_units=remove_types=6|9"
+
 lock = threading.Lock()
 enabled = True                                                # the setting of the user
 found = None                                                  # {"dev", "kind", "mode", "decode", "text"} after the test
@@ -38,7 +41,8 @@ def encoder(chip, fps, rate):
     if nvidia(chip):
         # Not CBR: with it, ffmpeg tells the player to collect video before it starts.
         return ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ull", *mode[:-2], "-g", str(fps), "-bf", "0", "-delay", "0", "-zerolatency", "1", "-rc", "vbr",
-                "-b:v", f"{rate * 4 // 5}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k"]
+                "-b:v", f"{rate * 4 // 5}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",
+                "-bsf:v", CLEAN]
     cbr = "CBR" in mode
     return ["-c:v", "h264_vaapi", *mode, "-profile:v", "main", "-g", str(fps), "-bf", "0", "-async_depth", "1",      # no delay
             "-sei", "0",                                      # if not, it tells the player to collect 0.75 s of video before it starts
@@ -90,6 +94,9 @@ def test(dev, kind="intel"):
                 why = (r.stderr.decode(errors="replace").strip().splitlines() or ["no video"])[0][:150]
                 continue
             slices = len(re.findall(b"\0\0\1[\x01\x21\x41\x61\x05\x25\x45\x65]", r.stdout))
+            if kind == "nvidia" and re.search(b"\0\0\1[\x06\x09]", r.stdout):
+                why = "its video has data that Protect does not accept"
+                continue
             if slices != N or not _good(_run(["-f", "h264", "-i", "-", *to], r.stdout).stdout, want):
                 why = "the video of the chip is not correct"
                 continue

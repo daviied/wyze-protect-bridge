@@ -135,7 +135,7 @@ while i < len(a):
         continue
     v = a[i].replace("format=nv12,hwupload_cuda", "format=yuv420p").replace("scale_cuda=w=640:h=360", "scale=640:360")
     if v == "h264_nvenc":
-        x = "sliced-threads=0:slices=1"
+        x = "sliced-threads=0:slices=1:nal-hrd=vbr:pic-struct=1"      # timing data before each picture, as the real chip
         out += ["libx264", "-preset", "ultrafast", "-x264-params", x] + ([] if bad == "waits" else ["-tune", "zerolatency"])
     elif v == "-bf" and bad == "waits" and "main" in a:       # a header that permits pictures out of order
         out += ["-bf", "2"]
@@ -172,4 +172,9 @@ def test_nvidia(tmp_path, monkeypatch):
         out.url, out.w, out.h, out.fps, out.rate, out.sub = "rtsp://x", 1920, 1080, 15, 3000, (1280, 720, 1500)
         cmd = " ".join(out._cmd(None, got))
         assert cmd.count("h264_nvenc") == 2 and "vaapi" not in cmd and ("scale_cuda=w=1280:h=720" in cmd) is (bad != "scale")
+        assert cmd.count(gpu.CLEAN) == 2
     assert "-hwaccel cuda" in log.read_text()
+    monkeypatch.setenv("BAD", "")                             # with the timing data, Protect does not show the live view
+    monkeypatch.setattr(gpu, "found", None)
+    monkeypatch.setattr(gpu, "CLEAN", "null")
+    assert gpu.chip() is None and "Protect does not accept" in gpu.status()["text"]
